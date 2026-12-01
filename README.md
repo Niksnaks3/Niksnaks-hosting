@@ -283,6 +283,11 @@ Pushing a tag builds both versions on GitHub Actions
 Windows installer and the Flatpak bundle, and updates the Flatpak repo on GitHub Pages
 that installed copies update from.
 
+The download page in [`website/`](website) is served from the same Pages site at
+<https://niksnaks3.github.io/Niksnaks-hosting/>. It reads the latest release from GitHub,
+so it never needs editing for a new version. Changes to it go live through
+[`website.yml`](.github/workflows/website.yml), which leaves the Flatpak repo in `repo/` alone.
+
 1. Raise `__version__` in `niksnaks_hosting/version.py`.
 2. Commit, then tag and push:
 
