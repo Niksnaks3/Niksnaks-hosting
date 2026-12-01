@@ -146,12 +146,21 @@ jobs:
         with:
           path: artifacts
 
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: src
+          sparse-checkout: website
+
       - name: Publish the Flatpak repo to GitHub Pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir site
           tar -xf artifacts/flatpak/site.tar -C site
+          if [ -d src/website ]; then
+            cp -r src/website/. site/
+          fi
           touch site/.nojekyll
           cd site
           git init -q -b gh-pages
