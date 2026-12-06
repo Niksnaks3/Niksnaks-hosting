@@ -47,6 +47,15 @@
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
+    <release version="1.6.2" date="2026-12-06">
+      <description>
+        <ul>
+          <li>A new logo: a pixel pine tree on a server, on a deep green tile</li>
+          <li>Buttons and highlights are the logo's green instead of blue, and dark mode uses neutral dark greys; the web panel matches</li>
+          <li>Updating on Linux is more reliable: releases are now always signed, so the app can install the update it finds</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.1" date="2026-10-29">
       <description>
         <ul>
