@@ -8,10 +8,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib
+from gi.repository import Adw, Gio, GLib, Gtk
 
 from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
 from niksnaks_hosting.shared.backend import update_manager
+from niksnaks_hosting.shared.utils.constants import APP_ID
 
 FLATPAK_PORTAL = "org.freedesktop.portal.Flatpak"
 FLATPAK_PORTAL_PATH = "/org/freedesktop/portal/Flatpak"
@@ -23,6 +24,9 @@ PROGRESS_DONE = 2
 PROGRESS_FAILED = 3
 WINDOWS_FIRST_CHECK_SECONDS = 10
 WINDOWS_CHECK_INTERVAL_SECONDS = 6 * 60 * 60
+# Later than Windows: the portal's monitor gets the first chance to offer the update.
+FLATPAK_FIRST_CHECK_SECONDS = 60
+FLATPAK_CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 
 
 class AppUpdater:
@@ -35,6 +39,8 @@ class AppUpdater:
         self._bus = None
         self._monitor_token = f"niksnaks_hosting_{uuid.uuid4().hex}"
         self._monitor_path = ""
+        # Set once an Update button is on screen for Flatpak, whichever check put it there.
+        self._flatpak_offer_shown = False
 
     def start(self) -> None:
         if update_manager.is_windows_install():
@@ -42,6 +48,8 @@ class AppUpdater:
             GLib.timeout_add_seconds(WINDOWS_CHECK_INTERVAL_SECONDS, self._check_windows_repeating)
         elif update_manager.is_flatpak():
             self._start_flatpak_monitor()
+            GLib.timeout_add_seconds(FLATPAK_FIRST_CHECK_SECONDS, self._check_flatpak_once)
+            GLib.timeout_add_seconds(FLATPAK_CHECK_INTERVAL_SECONDS, self._check_flatpak_repeating)
 
     def _show(self, message: str, button_label: str | None = None, on_button=None) -> None:
         window = self._get_window()
@@ -59,6 +67,7 @@ class AppUpdater:
     def _failed(self, message: str) -> None:
         self._busy = False
         self._offered = ""
+        self._flatpak_offer_shown = False
         self._hide()
         window = self._get_window()
         if window:
@@ -219,14 +228,49 @@ class AppUpdater:
         if remote and remote != local:
             if self._offered != remote:
                 self._offered = remote
+                self._flatpak_offer_shown = True
                 self._show(_("A new version is available"), _("Update"), self._install_flatpak_update)
         elif local and local != running:
             if self._offered != local:
                 self._offered = local
+                self._flatpak_offer_shown = True
                 self._show(_("Update installed"), _("Restart"), self._restart)
 
+    def _check_flatpak_once(self) -> bool:
+        self._check_flatpak()
+        return False
+
+    def _check_flatpak_repeating(self) -> bool:
+        self._check_flatpak()
+        return True
+
+    def _check_flatpak(self) -> None:
+        if self._busy or self._flatpak_offer_shown:
+            return
+
+        def worker() -> None:
+            try:
+                version = update_manager.check_for_flatpak_update()
+            except Exception:
+                version = ""
+            if version:
+                GLib.idle_add(self._offer_flatpak_release, version)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _offer_flatpak_release(self, version: str) -> bool:
+        if self._busy or self._flatpak_offer_shown:
+            return False
+        self._flatpak_offer_shown = True
+        self._show(_("Version {} is available").format(version), _("Update"), self._install_flatpak_update)
+        return False
+
     def _install_flatpak_update(self) -> None:
-        if self._busy or not self._monitor_path:
+        if self._busy:
+            return
+        if not self._monitor_path:
+            # No update monitor from the portal: the software centre can still update it.
+            self._open_software_center()
             return
         self._busy = True
         self._show(_("Downloading update…"))
@@ -246,8 +290,8 @@ class AppUpdater:
     def _on_update_called(self, bus, result) -> None:
         try:
             bus.call_finish(result)
-        except GLib.Error as exc:
-            self._failed(exc.message)
+        except GLib.Error:
+            self._flatpak_update_failed()
 
     def _on_update_progress(self, _connection, _sender, object_path, _interface, _signal, parameters, *_args):
         if not self._is_ours(object_path) or not self._busy:
@@ -255,14 +299,37 @@ class AppUpdater:
         info = parameters.unpack()[0]
         status = info.get("status", 0)
 
-        if status == PROGRESS_DONE:
+        if status in (PROGRESS_DONE, PROGRESS_EMPTY):
+            # Empty: nothing left to download, so the new version is already installed
+            # (by a software centre, say) and only this running copy is old.
             self._busy = False
             self._show(_("Update installed"), _("Restart"), self._restart)
-        elif status == PROGRESS_EMPTY:
-            self._busy = False
-            self._hide()
         elif status == PROGRESS_FAILED:
-            self._failed(info.get("error_message") or info.get("error") or "")
+            self._flatpak_update_failed()
+
+    def _flatpak_update_failed(self) -> None:
+        # The portal refuses some installs, such as a bundle a software centre put in the
+        # system installation; the software centre itself can update those.
+        self._busy = False
+        self._hide()
+        self._open_software_center()
+
+    def _open_software_center(self) -> None:
+        window = self._get_window()
+        launcher = Gtk.UriLauncher.new(f"appstream://{APP_ID}")
+
+        def on_launched(source, result) -> None:
+            try:
+                source.launch_finish(result)
+            except GLib.Error as exc:
+                self._failed(exc.message)
+                return
+            self._flatpak_offer_shown = False
+            self._offered = ""
+            if window:
+                window.show_toast(_("Update Niksnaks-Hosting in Software, then restart the app"), timeout=8)
+
+        launcher.launch(window, None, on_launched)
 
     def _restart(self) -> None:
         self._app.run_after_shutdown(self._spawn_latest_version)

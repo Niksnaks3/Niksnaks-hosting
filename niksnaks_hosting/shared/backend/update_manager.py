@@ -51,14 +51,30 @@ def is_newer(candidate: str, current: str = APP_VERSION) -> bool:
     return new + (0,) * (width - len(new)) > old + (0,) * (width - len(old))
 
 
-def fetch_latest_release() -> ReleaseInfo | None:
+def _latest_release_data() -> dict:
     resp = requests.get(
         LATEST_RELEASE_URL,
         headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"},
         timeout=15,
     )
     resp.raise_for_status()
-    data = resp.json()
+    return resp.json()
+
+
+def check_for_flatpak_update() -> str:
+    """The newest released version when it is newer than this one, else ''.
+
+    The Flatpak portal's update monitor stays quiet for some installs (a bundle that a
+    software centre put in the system installation), so the app also asks GitHub.
+    """
+    data = _latest_release_data()
+    has_bundle = any((asset.get("name") or "").lower().endswith(".flatpak") for asset in data.get("assets") or [])
+    version = version_from_tag(data.get("tag_name") or "")
+    return version if has_bundle and version and is_newer(version) else ""
+
+
+def fetch_latest_release() -> ReleaseInfo | None:
+    data = _latest_release_data()
     version = version_from_tag(data.get("tag_name") or "")
     if not version:
         return None

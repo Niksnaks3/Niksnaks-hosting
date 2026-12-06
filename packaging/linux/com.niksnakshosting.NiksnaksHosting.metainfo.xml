@@ -47,6 +47,14 @@
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
+    <release version="1.6.4" date="2026-12-06">
+      <description>
+        <ul>
+          <li>The app also checks GitHub for new versions, so the Update button shows up on every Flatpak install</li>
+          <li>When the app cannot install an update itself, the Update button opens Software to finish it</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.3" date="2026-12-06">
       <description>
         <ul>
