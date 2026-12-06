@@ -769,7 +769,7 @@ function drawCharts() {
   const s = state.current;
   const css = getComputedStyle(document.body);
   const token = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
-  drawChart($("chart-cpu"), state.history.cpu, { max: 100, color: token("--accent", "#5b8def"), fmt: (v) => `${v.toFixed(0)}%`, what: "CPU usage" });
+  drawChart($("chart-cpu"), state.history.cpu, { max: 100, color: token("--accent", "#5fa57b"), fmt: (v) => `${v.toFixed(0)}%`, what: "CPU usage" });
   drawChart($("chart-mem"), state.history.mem, { max: s.ram_mb, color: token("--ok", "#2ec27e"), fmt: (v) => fmtMB(v), what: "Memory use" });
   drawChart($("chart-tps"), state.history.tps, { max: 20, color: token("--warn", "#e5a50a"), fmt: (v) => v.toFixed(1), what: "Ticks per second" });
   drawChart($("chart-players"), state.history.players, { max: Math.max(1, s.max_players || 1), color: token("--info", "#a086e8"), fmt: (v) => String(v), what: "Players online" });
@@ -791,7 +791,7 @@ function drawChart(canvas, values, opts) {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const styles = getComputedStyle(document.body);
-  const grid = styles.getPropertyValue("--border").trim() || "#30343e";
+  const grid = styles.getPropertyValue("--border").trim() || "#333434";
   const muted = styles.getPropertyValue("--muted").trim() || "#8b90a0";
   const pad = { l: 44, r: 8, t: 6, b: 6 };
   const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;

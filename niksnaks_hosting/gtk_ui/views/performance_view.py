@@ -8,7 +8,7 @@ from gi.repository import Adw, GLib, Gtk
 from niksnaks_hosting.shared.backend.stats import ServerStats
 
 class SparklineWidget(Gtk.DrawingArea):
-    def __init__(self, color_rgb=(0.22, 0.53, 0.91), max_points=60):
+    def __init__(self, color_rgb=(0.373, 0.647, 0.482), max_points=60):
         super().__init__()
         self._data = [0.0] * max_points
         self._max_points = max_points
@@ -58,7 +58,7 @@ class SparklineWidget(Gtk.DrawingArea):
             cr.stroke()
 
 class MetricCard(Gtk.Box):
-    def __init__(self, title, subtitle_text, unit, color_rgb=(0.22, 0.53, 0.91), max_value=100.0):
+    def __init__(self, title, subtitle_text, unit, color_rgb=(0.373, 0.647, 0.482), max_value=100.0):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.add_css_class("card")
         self.set_margin_bottom(16)
@@ -125,7 +125,7 @@ class PerformanceView(Gtk.Box):
         cpu_title.add_css_class("title-4")
         cpu_title.set_margin_bottom(4)
         content.append(cpu_title)
-        self._cpu_card = MetricCard("CPU", _("Total Usage"), "%", (0.22, 0.53, 0.91), 100.0)
+        self._cpu_card = MetricCard("CPU", _("Total Usage"), "%", (0.373, 0.647, 0.482), 100.0)
         content.append(self._cpu_card)
 
         ram_title = Gtk.Label(label=_("Memory Usage"), xalign=0)

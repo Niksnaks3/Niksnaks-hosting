@@ -41,7 +41,7 @@
   </keywords>
   <branding>
     <color type="primary" scheme_preference="light">#e8f5e9</color>
-    <color type="primary" scheme_preference="dark">#2a3b30</color>
+    <color type="primary" scheme_preference="dark">#1e1f1f</color>
   </branding>
   <launchable type="desktop-id">com.niksnakshosting.NiksnaksHosting.desktop</launchable>
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>

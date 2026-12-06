@@ -1,32 +1,33 @@
 /* Niksnaks-Hosting web panel.
    Layout after Crafty Controller (fixed top bar, collapsible icon sidebar, card pages);
-   colours are the app's own: its status green/amber, the blue accent, the mono brand. */
+   colours are the app's own: its status green/amber, the logo's green accent, the mono brand. */
 
 :root {
-  --bg: #16181d;
-  --surface: #1f2229;
-  --surface-2: #262a33;
-  --surface-3: #2e333d;
-  --border: #30343e;
+  --bg: #1a1a1a;
+  --surface: #1e1f1f;
+  --surface-2: #262727;
+  --surface-3: #2e2f2f;
+  --border: #333434;
   --text: #e6e8ee;
   --muted: #9aa0b0;
-  --accent: #5b8def;
-  --accent-hover: #4a78d8;
+  --accent: #5fa57b;
+  --accent-bg: #03362c;
+  --accent-hover: #054a3c;
   --accent-fg: #ffffff;
   --ok: #2ec27e;
   --warn: #e5a50a;
   --danger: #ff7b63;
   --info: #a086e8;
-  --info-fg: #16181d;
+  --info-fg: #1a1a1a;
   /* The console stays dark in both schemes, so its colours never follow the scheme. */
-  --console-bg: #0f1115;
+  --console-bg: #121212;
   --console-fg: #d7dae2;
   --console-muted: #9096a6;
   --console-time: #2ec27e;
   --console-warn: #e5a50a;
   --console-error: #ff7b63;
   --console-fatal: #ff5c5c;
-  --console-cmd: #78aeed;
+  --console-cmd: #5fa57b;
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 10px 30px rgba(0, 0, 0, .25);
   --radius: 12px;
   --radius-sm: 8px;
@@ -47,14 +48,15 @@
     --border: #d9dce3;
     --text: #1f2328;
     --muted: #5f6675;
-    --accent: #0461be;
-    --accent-hover: #04519e;
+    --accent: #03362c;
+    --accent-bg: #03362c;
+    --accent-hover: #054a3c;
     --ok: #007c3d;
     --warn: #905400;
     --danger: #c30000;
     --info: #6a3fd6;
     --info-fg: #ffffff;
-    --console-bg: #1b1d24;
+    --console-bg: #1a1a1a;
     --shadow: 0 1px 2px rgba(16, 24, 40, .08), 0 8px 24px rgba(16, 24, 40, .08);
     color-scheme: light;
   }
@@ -103,10 +105,10 @@ svg { width: 1.15em; height: 1.15em; fill: none; stroke: currentColor; stroke-wi
 .btn:hover { background: var(--border); }
 .btn:disabled { opacity: .4; cursor: default; }
 .btn:disabled:hover { background: var(--surface-3); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.primary { background: var(--accent-bg); border-color: var(--accent-bg); color: var(--accent-fg); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn.outline { background: transparent; border-color: var(--accent); color: var(--accent); }
-.btn.outline:hover:not(:disabled) { background: rgba(91, 141, 239, .14); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.btn.outline:hover:not(:disabled) { background: rgba(95, 165, 123, .14); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .btn.danger { background: transparent; border-color: var(--danger); color: var(--danger); }
 .btn.danger:hover:not(:disabled) { background: rgba(255, 123, 99, .14); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 .btn.info { background: var(--info); border-color: var(--info); color: var(--info-fg); }
@@ -200,7 +202,7 @@ input[type="file"]::file-selector-button {
 .nav-link svg, .nav-category svg { width: 20px; height: 20px; color: var(--muted); }
 .nav-link:hover { background: var(--surface-2); text-decoration: none; }
 .nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.nav-link.active { color: var(--accent); background: rgba(91, 141, 239, .12); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
+.nav-link.active { color: var(--accent); background: rgba(95, 165, 123, .12); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .nav-link.active svg { color: var(--accent); }
 .nav-category { margin-top: .5rem; color: var(--muted); font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; cursor: default; }
 .sub-menu .nav-link { padding-left: 1.4rem; font-weight: 400; }
