@@ -1,0 +1,14 @@
+/* Dark-scheme greys, loaded on top of style.css only while libadwaita is dark.
+   Content areas take the darker grey, the sidebar and bars the lighter one. */
+:root {
+    --window-bg-color: #1a1a1a;
+    --view-bg-color: #1a1a1a;
+    --headerbar-bg-color: #1e1f1f;
+    --headerbar-backdrop-color: #1e1f1f;
+    --sidebar-bg-color: #1e1f1f;
+    --sidebar-backdrop-color: #1e1f1f;
+    --secondary-sidebar-bg-color: #1e1f1f;
+    --secondary-sidebar-backdrop-color: #1e1f1f;
+    --dialog-bg-color: #1e1f1f;
+    --popover-bg-color: #1e1f1f;
+}

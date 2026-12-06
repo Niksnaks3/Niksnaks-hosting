@@ -1,23 +1,10 @@
 /* Brand colours. The accent is the logo's deep green; libadwaita derives a readable
-   --accent-color for accent text from it. The greys apply to the dark scheme only. */
+   --accent-color for accent text from it. The dark greys live in style-dark.css, which
+   the application loads only while libadwaita is dark: a prefers-color-scheme media query
+   here does not follow libadwaita's own dark mode on every platform. */
 :root {
     --accent-bg-color: #03362c;
     --accent-fg-color: #ffffff;
-}
-
-@media (prefers-color-scheme: dark) {
-    :root {
-        --window-bg-color: #1a1a1a;
-        --view-bg-color: #1a1a1a;
-        --headerbar-bg-color: #1e1f1f;
-        --headerbar-backdrop-color: #1a1a1a;
-        --sidebar-bg-color: #1e1f1f;
-        --sidebar-backdrop-color: #1e1f1f;
-        --secondary-sidebar-bg-color: #1e1f1f;
-        --secondary-sidebar-backdrop-color: #1e1f1f;
-        --dialog-bg-color: #1e1f1f;
-        --popover-bg-color: #1e1f1f;
-    }
 }
 
 .sidebar-header-title {

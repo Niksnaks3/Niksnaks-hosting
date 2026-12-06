@@ -47,6 +47,13 @@
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
+    <release version="1.6.3" date="2026-12-06">
+      <description>
+        <ul>
+          <li>Dark mode now uses the new dark greys everywhere; in 1.6.2 only the green accent showed and the window kept the standard greys</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.2" date="2026-12-06">
       <description>
         <ul>

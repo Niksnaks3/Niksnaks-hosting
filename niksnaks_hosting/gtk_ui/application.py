@@ -228,19 +228,51 @@ class NiksnaksHostingApplication(Adw.Application):
         Adw.Application.do_shutdown(self)
 
     def _load_css(self):
+        # Called on startup and on every activate; the providers only need adding once.
+        if getattr(self, "_css_loaded", False):
+            return
         display = Gdk.Display.get_default()
         if not display:
             return
-        css_provider = Gtk.CssProvider()
-        css_path = Path(__file__).parent / "style.css"
+        self._css_loaded = True
+        css_dir = Path(__file__).parent
 
+        css_path = css_dir / "style.css"
         if css_path.exists():
+            css_provider = Gtk.CssProvider()
             css_provider.load_from_path(str(css_path))
             Gtk.StyleContext.add_provider_for_display(
                 display,
                 css_provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
             )
+
+        # The dark greys follow libadwaita's own dark state rather than a CSS media query,
+        # which does not track it on every platform (on Windows it never matched).
+        dark_path = css_dir / "style-dark.css"
+        if dark_path.exists():
+            self._dark_css = Gtk.CssProvider()
+            self._dark_css.load_from_path(str(dark_path))
+            self._dark_css_added = False
+            style_manager = Adw.StyleManager.get_default()
+            style_manager.connect("notify::dark", lambda manager, _pspec: self._apply_dark_css(manager))
+            self._apply_dark_css(style_manager)
+
+    def _apply_dark_css(self, style_manager):
+        display = Gdk.Display.get_default()
+        if not display:
+            return
+        dark = style_manager.get_dark()
+        if dark and not self._dark_css_added:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._dark_css,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            )
+            self._dark_css_added = True
+        elif not dark and self._dark_css_added:
+            Gtk.StyleContext.remove_provider_for_display(display, self._dark_css)
+            self._dark_css_added = False
 
     def _register_packaged_icons(self):
         display = Gdk.Display.get_default()
