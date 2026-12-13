@@ -264,8 +264,10 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, C
         return self._server_manager.get_process(self._server_info.id)
 
     def _is_running(self) -> bool:
+        # Every caller is about to touch the server's files, so a server that is still
+        # stopping, and so still writing its world, counts as running.
         p = self._process()
-        return p is not None and p.is_running
+        return p is not None and p.is_active
 
     def _clear_group_rows(self, group: Adw.PreferencesGroup, rows: list[Gtk.Widget]) -> None:
         for row in list(rows):

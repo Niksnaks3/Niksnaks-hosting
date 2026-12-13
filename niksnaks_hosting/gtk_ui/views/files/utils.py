@@ -18,6 +18,7 @@ from gi.repository import Gio, Gtk
 from niksnaks_hosting.shared.utils.constants import BEDROCK_WORLDS_DIR
 from niksnaks_hosting.shared.utils.nbt_utils import get_world_seed as _world_seed
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
+from niksnaks_hosting.shared.utils.worlds import level_folder_name, pick_world_dir
 
 __all__ = [
     "_open_uri",
@@ -83,63 +84,26 @@ def _world_dirs(server_root: Path) -> list[Path]:
                         continue
                     key, value = line.split("=", 1)
                     if key.strip() == "level-name":
-                        name = value.strip()
-                        return name or "world"
+                        return level_folder_name(value)
         except Exception:
             pass
         return "world"
-
-    def _is_world_dir(item: Path, level_name: str) -> bool:
-        if not item.is_dir():
-            return False
-
-        if (item / "level.dat").exists():
-            return True
-
-        if item.name.casefold() == level_name.casefold():
-            return True
-
-        markers = (
-            "region",
-            "data",
-            "playerdata",
-            "poi",
-            "entities",
-            "stats",
-            "advancements",
-            "dimensions",
-            "DIM-1",
-            "DIM1",
-            "session.lock",
-            "uid.dat",
-        )
-        return any((item / marker).exists() for marker in markers)
-
-    def _pick(container: Path, preferred_name: str) -> list[Path]:
-        preferred = container / preferred_name
-        if _is_world_dir(preferred, level_name):
-            return [preferred]
-        try:
-            found = [item for item in container.iterdir() if _is_world_dir(item, level_name)]
-        except OSError:
-            return []
-        if not found:
-            return []
-        return [sorted(found, key=lambda p: p.name.lower())[0]]
 
     if not server_root.is_dir():
         return []
 
     level_name = _configured_level_name(server_root)
 
-    # Bedrock keeps its worlds one level down, in worlds/<level-name>/.
+    # Bedrock keeps its worlds one level down, in worlds/<level-name>/. Which folders
+    # count as worlds is decided in one place for this tab and the backend both: the
+    # backup button below zips what this returns.
     bedrock_root = server_root / BEDROCK_WORLDS_DIR
     if bedrock_root.is_dir():
-        found = _pick(bedrock_root, level_name)
+        found = pick_world_dir(bedrock_root, level_name)
         if found:
             return found
 
-    return _pick(server_root, "world")
+    return pick_world_dir(server_root, level_name)
 
 def _world_dimension_dirs(world_dir: Path) -> list[tuple[str, Path]]:
     dims: list[tuple[str, Path]] = []

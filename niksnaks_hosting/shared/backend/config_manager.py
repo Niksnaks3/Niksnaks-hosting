@@ -106,6 +106,19 @@ class ConfigManager:
         else:
             self._properties[key] = str(value)
 
+    def add_missing(self, defaults: dict[str, str]) -> list[str]:
+        """Write each of *defaults* the file does not have yet, leaving every other key alone.
+
+        Returns the "key=value" settings it added, so the caller can say what it did.
+        """
+        if not self._loaded:
+            self.load()
+        missing = {key: value for key, value in defaults.items() if key not in self._properties}
+        if missing:
+            self._properties.update(missing)
+            self.save()
+        return [f"{key}={value}" for key, value in missing.items()]
+
     def set_eula(self, accepted: bool = True):
         eula_path = self.server_dir / "eula.txt"
         self.server_dir.mkdir(parents=True, exist_ok=True)

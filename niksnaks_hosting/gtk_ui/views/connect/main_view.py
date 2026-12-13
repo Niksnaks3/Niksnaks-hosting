@@ -46,13 +46,6 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         # slow machine after the user has moved on is dropped instead of drawn.
         self._server_files_generation = 0
 
-        self._banner = Adw.Banner()
-        self._banner.set_title(_("Restart the server to apply changes"))
-        self._banner.set_button_label(_("Dismiss"))
-        self._banner.set_revealed(False)
-        self._banner.connect("button-clicked", lambda b: b.set_revealed(False))
-        self.append(self._banner)
-
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -239,7 +232,6 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         self._apply_edition_layout()
         self._refresh_local_ip_row()
         self._load_server_config()
-        self._banner.set_revealed(False)
         self._refresh_whitelist_status()
         self._refresh_player_lists()
         self._refresh_mode()
@@ -327,14 +319,24 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         if not self._server_manager or not self._server_info:
             return
 
+        enabled = row.get_active()
         cfg = self._server_manager.get_config(self._server_info.id)
-        if cfg:
+        try:
             cfg.load()
-            cfg.set_value(self._whitelist_property(), row.get_active())
+            cfg.set_value(self._whitelist_property(), enabled)
             cfg.save()
+        except Exception:
+            # Nothing was written -- a server on a computer that is switched off ends up
+            # here -- so the switch goes back to what the file still says.
+            self._apply_whitelist_status(not enabled)
+            self._toast(_("Could not save"))
+            return
 
+        # A running server reads the file only when it starts, so it is told as well:
+        # the switch takes effect now instead of at the next restart.
         process = self._server_manager.get_process(self._server_info.id)
-        self._banner.set_revealed(bool(process and process.is_running))
+        if process and process.is_running:
+            process.send_command(self._whitelist_switch_command(enabled))
 
         self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
 

@@ -314,6 +314,11 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
             self._apply_playit_runtime(sid, "start")
 
         for sid in current_ids:
+            # A server still saving on its way down stays in the list until it is off,
+            # and has no use for a tunnel being started for it in the meantime.
+            process = self._server_manager.get_existing_process(sid)
+            if process is not None and not process.is_running:
+                continue
             self._apply_playit_runtime(sid, None)
 
         return True

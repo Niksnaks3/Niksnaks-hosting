@@ -1027,6 +1027,7 @@ function resetSettings() {
   $("update-progress").hidden = true;
   $("update-note").hidden = true;
   $("update-current").textContent = "";
+  $("update-panel").hidden = true;
   $("admin-settings").hidden = true;
   $("backup-progress").hidden = true;
 }
@@ -1057,6 +1058,9 @@ async function loadSettings() {
 
   paintAdminSettings(data);
 
+  // A new version reinstalls the server, so the updater is an admin's, like the backups.
+  $("update-panel").hidden = !data.admin;
+  if (!data.admin) return;
   $("update-current").textContent = `Now on ${data.mc_version}`;
   $("update-mc-label").textContent = bedrock ? "Bedrock version" : "Minecraft version";
   $("update-loader-field").hidden = bedrock;
@@ -1181,6 +1185,8 @@ $("icon-file").addEventListener("change", (e) => {
 $("icon-save").addEventListener("click", async () => {
   const file = state.iconFile;
   if (!file || !state.current) return;
+  // The app refuses more than 4 MB; saying so here beats an upload cut off halfway.
+  if (file.size > 4 * 1024 * 1024) { toast("That picture is too large; pick one under 4 MB"); return; }
   const id = state.current.id;
   $("icon-save").disabled = true;
   try {

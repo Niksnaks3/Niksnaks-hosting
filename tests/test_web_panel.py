@@ -26,7 +26,7 @@ from niksnaks_hosting.shared.backend import mod_installer  # noqa: E402
 from niksnaks_hosting.shared.backend.bedrock_manager import BedrockVersionOption  # noqa: E402
 from niksnaks_hosting.shared.backend.server_manager import ServerManager  # noqa: E402
 from niksnaks_hosting.version import __version__  # noqa: E402
-from niksnaks_hosting.web.auth import LOGIN_FAILURES_ALLOWED, SessionStore, UserStore  # noqa: E402
+from niksnaks_hosting.web.auth import LOGIN_FAILURES_ALLOWED, LoginThrottled, SessionStore, UserStore  # noqa: E402
 from niksnaks_hosting.web.panel import WebPanel  # noqa: E402
 
 
@@ -55,7 +55,8 @@ class AuthTests(unittest.TestCase):
         sessions = SessionStore(self.store)
         for _ in range(LOGIN_FAILURES_ALLOWED):
             self.assertIsNone(sessions.login("carol", "nope", "10.0.0.1"))
-        self.assertIsNone(sessions.login("carol", "right-password", "10.0.0.1"))
+        with self.assertRaises(LoginThrottled):
+            sessions.login("carol", "right-password", "10.0.0.1")
         self.assertIsNotNone(sessions.login("carol", "right-password", "10.0.0.2"))
 
     def test_username_rules(self):
@@ -225,6 +226,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post_bytes(f"{base}/icon", buffer.getvalue())[0], 200)
         self.assertTrue(self.call("GET", f"{base}/settings")[1]["has_icon"])
 
+        self.login("boss", "adminpass")   # the updater is an admin's
         offered = [
             BedrockVersionOption("1.21.90.3", "https://example.invalid/a.zip"),
             BedrockVersionOption("1.20.0.1", "https://example.invalid/b.zip", preview=True),
@@ -257,10 +259,12 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post_bytes(f"/api/servers/{self.theirs.id}/icon", buffer.getvalue())[0], 404)
 
     def test_update_route_checks_its_arguments(self):
-        self.login()
+        self.login("boss", "adminpass")
         self.assertEqual(self.call("POST", f"/api/servers/{self.mine.id}/update", {})[0], 400)
         self.assertEqual(self.call("GET", f"/api/servers/{self.mine.id}/update/loader-versions")[0], 400)
+        self.login()
         self.assertEqual(self.call("POST", f"/api/servers/{self.theirs.id}/update", {"mc_version": "1.21.4"})[0], 404)
+        self.assertEqual(self.call("POST", f"/api/servers/{self.mine.id}/update", {"mc_version": "1.21.4"})[0], 403)
 
     def test_ram_and_schedule_are_admin_only(self):
         self.login()

@@ -37,6 +37,7 @@ from niksnaks_hosting.shared.utils.constants import (
     normalize_loader,
     uses_installer,
 )
+from niksnaks_hosting.web.auth import LoginThrottled
 
 if TYPE_CHECKING:
     from niksnaks_hosting.web.panel import WebPanel
@@ -48,6 +49,9 @@ SESSION_COOKIE = "nh_session"
 MAX_BODY = 64 * 1024
 MAX_ICON_BYTES = 4 * 1024 * 1024  # a server picture is 128x128; anything this big is a mistake
 JOB_TTL_S = 600
+# A connection that sends or takes nothing for this long is closed. The event stream
+# writes a keepalive every 15 s, so only a browser that stopped reading is cut off.
+REQUEST_TIMEOUT_S = 30
 
 # The line players see in the server list: Java Edition calls it the MOTD, Bedrock
 # keeps the same thing under server-name, and the GTK app edits whichever one it is.
@@ -56,10 +60,11 @@ MOTD_KEY_BEDROCK = "server-name"
 
 
 class HttpError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, headers: dict[str, str] | None = None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.headers = headers or {}
 
 
 class Job:
@@ -82,6 +87,7 @@ Route = tuple[str, re.Pattern, Callable]
 class PanelHandler(BaseHTTPRequestHandler):
     server_version = "NiksnaksHosting"
     protocol_version = "HTTP/1.1"
+    timeout = REQUEST_TIMEOUT_S
 
     @property
     def panel(self) -> WebPanel:
@@ -103,6 +109,7 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         path = urlsplit(self.path).path
+        self._body_unread = self._announces_body()
         try:
             if not path.startswith("/api/"):
                 if method != "GET":
@@ -116,21 +123,80 @@ class PanelHandler(BaseHTTPRequestHandler):
                     return
             raise HttpError(404, "Not found")
         except HttpError as exc:
-            self._json({"error": exc.message}, exc.status)
-        except (BrokenPipeError, ConnectionResetError):
-            pass
+            self._error(exc.status, exc.message, exc.headers)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            self.close_connection = True
         except Exception:  # a bug must not take the whole panel down
             log.exception("web panel: %s %s failed", method, path)
-            self._json({"error": "Something went wrong inside the app; see its log"}, 500)
+            self._error(500, "Something went wrong inside the app; see its log")
+        finally:
+            if self._body_unread:
+                self._skip_body()
+
+    def _error(self, status: int, message: str, headers: dict[str, str] | None = None) -> None:
+        headers = dict(headers or {})
+        if self._body_unread:
+            self._skip_body()
+        if self.close_connection:
+            headers["Connection"] = "close"
+        try:
+            self._json({"error": message}, status, headers)
+        except OSError:
+            self.close_connection = True
 
     def _query(self) -> dict[str, str]:
         return {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
 
-    def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_BODY:
-            raise HttpError(413, "Request too large")
+    def _announces_body(self) -> bool:
+        if self.headers.get("Transfer-Encoding"):
+            return True
+        return (self.headers.get("Content-Length") or "0").strip() not in ("", "0")
+
+    def _content_length(self) -> int:
+        """The body size the request announces, refused unless it is plain and certain."""
+        if self.headers.get("Transfer-Encoding"):
+            raise HttpError(411, "Send the request with a Content-Length")
+        values = {v.strip() for v in self.headers.get_all("Content-Length") or []}
+        if not values:
+            return 0
+        value = values.pop()
+        # int() would take "-1", "+5" or " 5_0"; a length is digits and nothing else.
+        if values or not (value.isascii() and value.isdigit()):
+            raise HttpError(400, "Bad Content-Length")
+        return int(value)
+
+    def _read_body(self, limit: int, too_large: str) -> bytes:
+        length = self._content_length()
+        if length > limit:
+            raise HttpError(413, too_large)
+        self._body_unread = False
         raw = self.rfile.read(length) if length else b""
+        if len(raw) < length:
+            raise ConnectionResetError("the request body was cut short")
+        return raw
+
+    def _skip_body(self) -> None:
+        """Read past a body no route took, so it is not mistaken for the next request.
+
+        Closing with it unread would not do: the browser could get a reset connection
+        instead of the answer. A body too large to bother with, or one whose end cannot
+        be found, closes the connection all the same.
+        """
+        self._body_unread = False
+        try:
+            remaining = self._content_length()
+            if remaining > MAX_ICON_BYTES:
+                raise HttpError(413, "Request too large")
+            while remaining:
+                chunk = self.rfile.read(min(remaining, MAX_BODY))
+                if not chunk:
+                    raise ConnectionResetError("the request body was cut short")
+                remaining -= len(chunk)
+        except (HttpError, OSError):
+            self.close_connection = True
+
+    def _body(self) -> dict:
+        raw = self._read_body(MAX_BODY, "Request too large")
         if not raw:
             return {}
         try:
@@ -206,6 +272,21 @@ class PanelHandler(BaseHTTPRequestHandler):
     def _client_ip(self) -> str:
         return str(self.client_address[0])
 
+    def _claim(self, info, running_message: str) -> None:
+        """Take the server for a job that writes into its folder, or say why not.
+
+        The claim comes before the running check: while it is held, Start and the daily
+        task refuse, so the server cannot come up between the check and the job. The
+        caller hands the claim back with end_mod_operation.
+        """
+        manager = self.panel.manager
+        if not manager.try_begin_mod_operation(info.id):
+            raise HttpError(409, "Something else is running on this server; try again when it is done")
+        process = manager.get_existing_process(info.id)
+        if process and process.is_active:
+            manager.end_mod_operation(info.id)
+            raise HttpError(409, running_message)
+
     # -- routes ----------------------------------------------------------------------------
 
     def r_login(self) -> None:
@@ -213,10 +294,20 @@ class PanelHandler(BaseHTTPRequestHandler):
         body = self._body()
         username = str(body.get("username", "")).strip()
         password = str(body.get("password", ""))
-        token = self.panel.sessions.login(username, password, self._client_ip())
+        try:
+            token = self.panel.sessions.login(username, password, self._client_ip())
+        except LoginThrottled as exc:
+            if exc.busy:
+                message = "The panel is busy with other logins; try again in a moment"
+            else:
+                message = f"Too many wrong passwords; try again in {exc.retry_after} seconds"
+            raise HttpError(429, message, {"Retry-After": str(exc.retry_after)}) from None
         if not token:
             raise HttpError(401, "Wrong username or password")
         user = self.panel.users.get(username)
+        if not user:  # the admin removed them while the password was being checked
+            self.panel.sessions.logout(token)
+            raise HttpError(401, "Wrong username or password")
         self._json(
             user.to_public(),
             extra_headers={
@@ -363,12 +454,13 @@ class PanelHandler(BaseHTTPRequestHandler):
     def r_mod_delete(self, server_id: str, filename: str) -> None:
         self._require_mutation()
         info = self._java_server(self._require_user(), server_id)
-        process = self.panel.manager.get_existing_process(info.id)
-        if process and process.is_running:
-            raise HttpError(409, "Stop the server before removing mods")
         if not filename.lower().endswith(".jar"):
             raise HttpError(400, "Not a mod file")
-        ok, message = mod_installer.remove_mod(info.server_dir, filename)
+        self._claim(info, "Stop the server before removing mods")
+        try:
+            ok, message = mod_installer.remove_mod(info.server_dir, filename)
+        finally:
+            self.panel.manager.end_mod_operation(info.id)
         if not ok:
             raise HttpError(404, message)
         self._json({"ok": True, "removed": message})
@@ -432,9 +524,11 @@ class PanelHandler(BaseHTTPRequestHandler):
         version_id = str(body.get("version_id", "")).strip()
         if not project_id or not version_id:
             raise HttpError(400, "project_id and version_id are required")
+        # The app's own Install button refuses a running server too: a jar swapped
+        # under a running game is only picked up, or half picked up, at the next start.
+        self._claim(info, "Stop the server before installing mods")
         job = self.panel.new_job()
         manager = self.panel.manager
-        manager.begin_mod_operation(info.id)
 
         def worker() -> None:
             try:
@@ -575,13 +669,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         if info.is_remote:
             raise HttpError(409, "Backups are only made of servers on this computer")
         manager = self.panel.manager
-        process = manager.get_existing_process(info.id)
-        if process and process.is_running:
-            raise HttpError(409, "Stop the server before backing it up")
-        if manager.is_mod_operation_active(info.id):
-            raise HttpError(409, "Something else is running on this server; try again when it is done")
+        self._claim(info, "Stop the server before backing it up")
         job = self.panel.new_job()
-        manager.begin_mod_operation(info.id)
 
         def progress(fraction: float, detail: str) -> None:
             job.fraction, job.message = float(fraction), str(detail)
@@ -617,10 +706,7 @@ class PanelHandler(BaseHTTPRequestHandler):
     def r_set_icon(self, server_id: str) -> None:
         self._require_mutation()
         info = self._server_for(self._require_user(), server_id)
-        length = int(self.headers.get("Content-Length") or 0)
-        if length > MAX_ICON_BYTES:
-            raise HttpError(413, "That picture is too large")
-        raw = self.rfile.read(length) if length else b""
+        raw = self._read_body(MAX_ICON_BYTES, "That picture is too large")
         if not raw:
             raise HttpError(400, "No picture was sent")
         # set_server_icon reads a file, because that is what the GTK file chooser hands
@@ -639,7 +725,9 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def r_update_versions(self, server_id: str) -> None:
         """The Minecraft versions this server could move up to, newest first."""
-        info = self._server_for(self._require_user(), server_id)
+        user = self._require_user()
+        info = self._server_for(user, server_id)
+        self._require_admin(user)
         manager = self.panel.manager
         if is_bedrock(info.edition):
             # Mojang offers one release and one preview build; the preview is only on
@@ -659,7 +747,9 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._json({"current": info.mc_version, "loader_type": info.loader_type, "mc_versions": newer})
 
     def r_loader_versions(self, server_id: str) -> None:
-        info = self._server_for(self._require_user(), server_id)
+        user = self._require_user()
+        info = self._server_for(user, server_id)
+        self._require_admin(user)
         if is_bedrock(info.edition):
             raise HttpError(409, "A Bedrock server has no loader")
         mc_version = self._query().get("mc_version", "").strip()
@@ -676,7 +766,11 @@ class PanelHandler(BaseHTTPRequestHandler):
 
     def r_update(self, server_id: str) -> None:
         self._require_mutation()
-        info = self._server_for(self._require_user(), server_id)
+        user = self._require_user()
+        info = self._server_for(user, server_id)
+        # A new version reinstalls the server and moves mods aside, so it sits with the
+        # memory, the backups and the schedule: an admin's call.
+        self._require_admin(user)
         bedrock = is_bedrock(info.edition)
         body = self._body()
         mc_version = str(body.get("mc_version", "")).strip()
@@ -687,17 +781,17 @@ class PanelHandler(BaseHTTPRequestHandler):
             # The install would download and unpack on this computer, into what is the
             # host's folder; the GTK app refuses for the same reason.
             raise HttpError(409, f"A server on {info.host.name} has to be updated from the app on that machine")
-        process = self.panel.manager.get_existing_process(info.id)
-        if process and process.is_running:
-            raise HttpError(409, "Stop the server before updating it")
         manager = self.panel.manager
+        process = manager.get_existing_process(info.id)
+        if process and process.is_active:  # said before asking Mojang, which takes a moment
+            raise HttpError(409, "Stop the server before updating it")
         bedrock_option = None
         if bedrock:
             bedrock_option = next((o for o in manager.bedrock_versions(info) if o.version == mc_version), None)
             if not bedrock_option:
                 raise HttpError(409, f"Bedrock {mc_version} is not on offer from Mojang any more")
+        self._claim(info, "Stop the server before updating it")
         job = self.panel.new_job()
-        manager.begin_mod_operation(info.id)
 
         def progress(fraction: float, detail: str) -> None:
             job.fraction, job.message = float(fraction), str(detail)

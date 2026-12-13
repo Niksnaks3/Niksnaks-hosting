@@ -51,7 +51,14 @@ from niksnaks_hosting.shared.utils.constants import (
 )
 from niksnaks_hosting.shared.utils.deletion import delete_registered, register_pending_deletion, robust_rmtree
 from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR
-from niksnaks_hosting.shared.utils.storage import free_bytes, human_size, install_space_needed, scratch_dir
+from niksnaks_hosting.shared.utils.storage import (
+    free_bytes,
+    human_size,
+    install_space_needed,
+    replace_file,
+    scratch_dir,
+)
+from niksnaks_hosting.shared.utils.worlds import level_folder_name, pick_world_dir
 
 # Where servers go on a remote host: under the login user's home, so no privileges
 # beyond the account itself are ever needed.
@@ -139,6 +146,29 @@ def _copy_tree_with_progress(
 def _count_files(root: Path) -> int:
     """Files under *root*, for turning a copy loop into a fraction."""
     return sum(len(files) for _parent, _subdirs, files in os.walk(root))
+
+
+def _remove_world_folders(*folders: Path) -> None:
+    """Delete the world folders that a reset, an import or a restore replaces.
+
+    Only the folders named here are touched. Raises OSError if one cannot be removed
+    completely, because the new world is copied in on top and the rest of the old one
+    would be mixed into it.
+    """
+    for folder in folders:
+        if not (folder.exists() or folder.is_symlink()):
+            continue
+        if not robust_rmtree(folder):
+            raise OSError(_("Could not delete {}. Close any program that is using it and try again.").format(folder))
+
+
+def _paths_overlap(a: Path, b: Path) -> bool:
+    """Whether one of two folders on this computer is, or is inside, the other."""
+    if not (isinstance(a, Path) and isinstance(b, Path)):
+        # A folder on a host and one chosen here cannot be the same folder.
+        return False
+    a, b = a.resolve(), b.resolve()
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 DAILY_BACKUP_KINDS = ("off", "world", "full")
 DEFAULT_DAILY_TIME = "04:00"
@@ -344,6 +374,7 @@ class ServerManager(EventEmitter):
         self._servers: dict[str, ServerInfo] = {}
         self._processes: dict[str, ServerProcess] = {}
         self._mods_operation_counts: dict[str, int] = {}
+        self._mods_operation_lock = threading.Lock()
         self._stats: dict[str, ServerStats] = {}
         self._remote_java: dict[str, object] = {}
         # A server's picture lives in its folder, which for a remote one is an SFTP read
@@ -369,6 +400,7 @@ class ServerManager(EventEmitter):
         # callers building the same server's process would leave one of them orphaned
         # with a console reader running against a process nothing points at any more.
         self._process_lock = threading.RLock()
+        self._save_lock = threading.RLock()
         self.java_manager = JavaManager()
         self.download_manager = DownloadManager()
         self.bedrock_manager = BedrockManager()
@@ -398,35 +430,36 @@ class ServerManager(EventEmitter):
         delete it, so an entry with an id this app has never had is carried through
         untouched and picked up properly by the next sweep.
         """
-        # One snapshot for the whole write: a sweep on another thread can take a server
-        # in or out while this runs, and half a list is worse than either version of it.
-        listed = list(self._servers.values())
-        records = [info.to_dict() for info in listed]
-        known = {info.id for info in listed} | self._forgotten
-        carried = False
-        for entry in _disk_servers():
-            entry_id = str(entry.get("id", "") or "")
-            if entry_id and entry_id not in known:
-                records.append(entry)
-                carried = True
+        # Saves come from the window, the web panel's request threads and the scheduler,
+        # and two at once used to tear the file: one moved the shared staging file into
+        # place while the other was still writing it. One save at a time from here.
+        with self._save_lock:
+            # One snapshot for the whole write: a sweep on another thread can take a server
+            # in or out while this runs, and half a list is worse than either version of it.
+            listed = list(self._servers.values())
+            records = [info.to_dict() for info in listed]
+            known = {info.id for info in listed} | self._forgotten
+            carried = False
+            for entry in _disk_servers():
+                entry_id = str(entry.get("id", "") or "")
+                if entry_id and entry_id not in known:
+                    records.append(entry)
+                    carried = True
 
-        try:
-            CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-            # Written beside the real file and moved into place: another copy of this
-            # app reads it whenever it changes, and a write caught halfway through
-            # would read as every server on this machine having been deleted at once.
-            staging = CONFIG_FILE.with_name(CONFIG_FILE.name + ".new")
-            with open(staging, "w") as f:
-                json.dump({"servers": records}, f, indent=2)
-            os.replace(staging, CONFIG_FILE)
-            self._disk_ids = {str(r.get("id", "") or "") for r in records}
-            # Normally this app has just written what it already knows, and re-reading
-            # its own file would be work for nothing. Not when something came through
-            # that it has not read yet: leaving the mark unset is what sends the next
-            # sweep back to the file to pick that server up properly.
-            self._config_stamp = (0, 0) if carried else _config_stamp()
-        except Exception as e:
-            print(f"Failed to save servers: {e}")
+            try:
+                CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+                # Written beside the real file and moved into place: another copy of this
+                # app reads it whenever it changes, and a write caught halfway through
+                # would read as every server on this machine having been deleted at once.
+                replace_file(CONFIG_FILE, json.dumps({"servers": records}, indent=2))
+                self._disk_ids = {str(r.get("id", "") or "") for r in records}
+                # Normally this app has just written what it already knows, and re-reading
+                # its own file would be work for nothing. Not when something came through
+                # that it has not read yet: leaving the mark unset is what sends the next
+                # sweep back to the file to pick that server up properly.
+                self._config_stamp = (0, 0) if carried else _config_stamp()
+            except Exception as e:
+                print(f"Failed to save servers: {e}")
 
         self._mirror_to_hosts()
 
@@ -795,7 +828,9 @@ class ServerManager(EventEmitter):
                 return True, _("Restarted")
             return True, ""
 
-        self.begin_mod_operation(server_id)
+        # A web panel job can have claimed the server since the check above.
+        if not self.try_begin_mod_operation(server_id):
+            return False, _("Mods are being installed or updated.")
         try:
             if was_running:
                 process.stop_and_wait()
@@ -874,7 +909,7 @@ class ServerManager(EventEmitter):
             ).format(info.host.name)
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Cannot update version while server is running")
 
         mc_version = str(mc_version or "").strip()
@@ -1098,7 +1133,7 @@ class ServerManager(EventEmitter):
             return False, _("This server is not a Bedrock Edition server")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Cannot update version while server is running")
 
         def progress(frac: float, msg: str) -> None:
@@ -1194,7 +1229,7 @@ class ServerManager(EventEmitter):
             return False, _("This server is not a Bedrock Edition server")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Cannot reinstall the server files while the server is running")
 
         if self.bedrock_manager.is_installed(info.server_dir, self.bedrock_binary_name(info)):
@@ -2137,14 +2172,18 @@ class ServerManager(EventEmitter):
         # which machine the file is on.
         return ConfigManager(info.server_dir)
 
+    # The three lists below count a server that is still stopping as running. It is: it is
+    # writing its world out. The window takes a server leaving this list as the moment to
+    # back it up, and quitting takes a server missing from it as one it can close on.
+
     def is_any_server_running(self) -> bool:
-        return any(p.is_running for p in self._processes.values())
+        return any(p.is_active for p in self._processes.values())
 
     def get_running_server_ids(self) -> list[str]:
-        return [sid for sid, p in self._processes.items() if p.is_running]
+        return [sid for sid, p in self._processes.items() if p.is_active]
 
     def get_running_local_server_ids(self) -> list[str]:
-        """Running servers whose world is on this computer.
+        """Running servers whose world is on this computer, including any still stopping.
 
         The list closing the app works from. A server on a host is deliberately not in
         it: that machine keeps it running on its own, and the copy of this app over
@@ -2153,7 +2192,7 @@ class ServerManager(EventEmitter):
         """
         ids = []
         for server_id, process in self._processes.items():
-            if not process.is_running:
+            if not process.is_active:
                 continue
             info = self._servers.get(server_id)
             if info is None or info.is_remote:
@@ -2371,22 +2410,38 @@ class ServerManager(EventEmitter):
     def begin_mod_operation(self, server_id: str) -> None:
         if not server_id:
             return
-        count = int(self._mods_operation_counts.get(server_id, 0)) + 1
-        self._mods_operation_counts[server_id] = count
+        with self._mods_operation_lock:
+            count = int(self._mods_operation_counts.get(server_id, 0)) + 1
+            self._mods_operation_counts[server_id] = count
         self.emit_on_main_thread("mods-operation-changed", server_id, True, count)
+
+    def try_begin_mod_operation(self, server_id: str) -> bool:
+        """begin_mod_operation, but only when nothing else is running on that server.
+
+        The check and the claim happen under one lock, so two requests that arrive
+        together cannot both get through. Start, the daily task and the web panel all
+        refuse while the claim is held.
+        """
+        if not server_id:
+            return False
+        with self._mods_operation_lock:
+            if int(self._mods_operation_counts.get(server_id, 0)) > 0:
+                return False
+            self._mods_operation_counts[server_id] = 1
+        self.emit_on_main_thread("mods-operation-changed", server_id, True, 1)
+        return True
 
     def end_mod_operation(self, server_id: str) -> None:
         if not server_id:
             return
-        count = int(self._mods_operation_counts.get(server_id, 0)) - 1
-        if count <= 0:
-            self._mods_operation_counts.pop(server_id, None)
-            count = 0
-            active = False
-        else:
-            self._mods_operation_counts[server_id] = count
-            active = True
-        self.emit_on_main_thread("mods-operation-changed", server_id, active, count)
+        with self._mods_operation_lock:
+            count = int(self._mods_operation_counts.get(server_id, 0)) - 1
+            if count <= 0:
+                self._mods_operation_counts.pop(server_id, None)
+                count = 0
+            else:
+                self._mods_operation_counts[server_id] = count
+        self.emit_on_main_thread("mods-operation-changed", server_id, count > 0, count)
 
     def is_mod_operation_active(self, server_id: str) -> bool:
         if not server_id:
@@ -2488,7 +2543,10 @@ class ServerManager(EventEmitter):
         self.playit_manager.stop()
         for server_id in self.get_running_local_server_ids():
             process = self._processes.get(server_id)
-            if process:
+            # One already stopping is left to finish. Waiting the short grace period here
+            # and then killing it in the middle of its save is the one outcome worse
+            # than leaving it alone.
+            if process and process.is_running:
                 process.stop_and_wait(timeout=EMERGENCY_STOP_SECONDS)
 
     def shutdown_all_gracefully(self, progress_callback: Callable[[float, str, str], None] | None = None) -> None:
@@ -2548,7 +2606,7 @@ class ServerManager(EventEmitter):
             process = self._processes.get(server_id)
             if process:
                 process.stop_and_wait(on_wait=on_wait)
-                if not process.is_running:
+                if not process.is_active:
                     down.append(server_id)
             step += 1
 
@@ -2569,39 +2627,13 @@ class ServerManager(EventEmitter):
         report(1.0, _("Closing"), "")
 
     def _configured_level_name(self, server_root: Path) -> str:
+        """The folder server.properties names as the world, always a plain folder name."""
         try:
             cfg = ConfigManager(server_root)
             cfg.load()
-            name = cfg.get("level-name", "world").strip()
-            return name or "world"
+            return level_folder_name(cfg.get("level-name", "world"))
         except Exception:
             return "world"
-
-    def _is_world_dir(self, item: Path, level_name: str) -> bool:
-        if not item.is_dir():
-            return False
-
-        if (item / "level.dat").exists():
-            return True
-
-        if item.name.casefold() == level_name.casefold():
-            return True
-
-        markers = (
-            "region",
-            "data",
-            "playerdata",
-            "poi",
-            "entities",
-            "stats",
-            "advancements",
-            "dimensions",
-            "DIM-1",
-            "DIM1",
-            "session.lock",
-            "uid.dat",
-        )
-        return any((item / marker).exists() for marker in markers)
 
     def _is_importable_world_dir(self, item: Path) -> bool:
         if not item.is_dir():
@@ -2626,20 +2658,6 @@ class ServerManager(EventEmitter):
         )
         return any((item / marker).exists() for marker in markers)
 
-    def _pick_world_dir(self, container: Path, level_name: str, preferred_name: str) -> list[Path]:
-        preferred = container / preferred_name
-        if self._is_world_dir(preferred, level_name):
-            return [preferred]
-
-        try:
-            worlds = [item for item in container.iterdir() if self._is_world_dir(item, level_name)]
-        except OSError:
-            return []
-        if not worlds:
-            return []
-
-        return [sorted(worlds, key=lambda p: p.name.lower())[0]]
-
     def _iter_world_dirs(self, server_root: Path) -> list[Path]:
         if not server_root.is_dir():
             return []
@@ -2649,11 +2667,13 @@ class ServerManager(EventEmitter):
         # Bedrock keeps its worlds one level down, in worlds/<level-name>/.
         bedrock_root = server_root / BEDROCK_WORLDS_DIR
         if bedrock_root.is_dir():
-            found = self._pick_world_dir(bedrock_root, level_name, level_name)
+            found = pick_world_dir(bedrock_root, level_name)
             if found:
                 return found
 
-        return self._pick_world_dir(server_root, level_name, "world")
+        # The world the server actually loads, not whatever sorts first: with a level-name
+        # other than "world", that used to be a stale copy, or a modpack folder.
+        return pick_world_dir(server_root, level_name)
 
     def create_world_folder(self, server_id: str, name: str, seed: str = "", level_type: str = "") -> tuple[bool, str]:
         info = self.get_server(server_id)
@@ -2661,7 +2681,7 @@ class ServerManager(EventEmitter):
             return False, _("Server not found")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Server is running")
 
         root = info.server_dir
@@ -2673,16 +2693,7 @@ class ServerManager(EventEmitter):
 
         try:
             container.mkdir(parents=True, exist_ok=True)
-            for item in container.iterdir():
-                if not self._is_world_dir(item, level_name):
-                    continue
-                if item.resolve() == world_dir.resolve():
-                    continue
-                if item.exists():
-                    robust_rmtree(item)
-
-            if world_dir.exists():
-                robust_rmtree(world_dir)
+            _remove_world_folders(container / level_name, world_dir)
 
             world_dir.mkdir(parents=True, exist_ok=True)
             cfg = ConfigManager(root)
@@ -2722,7 +2733,7 @@ class ServerManager(EventEmitter):
             return False, _("Server not found")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Server is running")
 
         src = Path(source).expanduser()
@@ -2755,21 +2766,19 @@ class ServerManager(EventEmitter):
         level_name = self._configured_level_name(root)
         container = root / BEDROCK_WORLDS_DIR if bedrock else root
         dst = container / (level_name or "Bedrock level") if bedrock else root / "world"
+        replaced = (container / level_name, dst)
+        # The folders deleted to make room could hold the very world being imported: the
+        # server's own world, picked in the file chooser. Deleting first would lose both.
+        if any(_paths_overlap(src, folder) for folder in replaced):
+            return False, _("This is the server's own world folder. Choose a copy stored somewhere else.")
         try:
             container.mkdir(parents=True, exist_ok=True)
-            for item in container.iterdir():
-                if not self._is_world_dir(item, level_name):
-                    continue
-                if item.resolve() == dst.resolve():
-                    continue
-                if item.exists():
-                    # A remnant the delete skips over would merge into the imported
-                    # world, so this one is not allowed to fail quietly.
-                    robust_rmtree(item)
+            _remove_world_folders(*replaced)
+        except OSError as e:
+            # Nothing has been copied yet, so there is nothing to clean up either.
+            return False, str(e)
 
-            if dst.exists():
-                robust_rmtree(dst)
-
+        try:
             # Bedrock worlds carry their settings inside the level, not in server.properties,
             # and their level.dat is not the Java NBT format this reader understands.
             seed, wtype = ("", "")
@@ -2839,7 +2848,7 @@ class ServerManager(EventEmitter):
             return False, _("Server not found")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Server is running")
 
         root = info.server_dir
@@ -2884,7 +2893,7 @@ class ServerManager(EventEmitter):
             return False, _("Server not found")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Server is running")
 
         root = info.server_dir
@@ -3131,7 +3140,7 @@ class ServerManager(EventEmitter):
             return False, _("Server not found")
 
         process = self._processes.get(server_id)
-        if process and process.is_running:
+        if process and process.is_active:
             return False, _("Server is running")
 
         root = info.server_dir
@@ -3184,52 +3193,27 @@ class ServerManager(EventEmitter):
                     for item in tmp_root.iterdir():
                         _copy_tree_with_progress(item, root / item.name, on_file=on_copied)
                 else:
-
                     extracted_worlds = self._iter_world_dirs(tmp_root)
                     if not extracted_worlds:
                         return False, _("This backup does not contain any world data.")
+                    backed_up = extracted_worlds[0]
 
                     bedrock = is_bedrock(info.edition)
                     container = root / BEDROCK_WORLDS_DIR if bedrock else root
                     container.mkdir(parents=True, exist_ok=True)
+                    # The backup goes back as the world server.properties names, whatever
+                    # its folder was called when it was taken, so that it is the one the
+                    # server loads. That folder is all that is cleared: a world backup
+                    # holds one world and nothing else, so whatever else got deleted here
+                    # would be gone for good.
+                    dst = container / self._configured_level_name(root)
 
-                    copy_total = sum(_count_files(world) for world in extracted_worlds)
+                    copy_total = _count_files(backed_up)
                     report(0.51, _("Clearing the old world..."))
-
-                    level_name = "world"
-                    for item in container.iterdir():
-                        if not item.is_dir():
-                            continue
-                        if (
-                            (item / "level.dat").exists()
-                            or item.name.casefold() == level_name.casefold()
-                            or any(
-                                (item / marker).exists()
-                                for marker in (
-                                    "region",
-                                    "data",
-                                    "playerdata",
-                                    "poi",
-                                    "entities",
-                                    "stats",
-                                    "advancements",
-                                    "dimensions",
-                                    "DIM-1",
-                                    "DIM1",
-                                    "session.lock",
-                                    "uid.dat",
-                                )
-                            )
-                        ):
-                            robust_rmtree(item)
+                    _remove_world_folders(dst)
 
                     report(0.55, _("Restoring world..."))
-                    for item in extracted_worlds:
-                        # Bedrock worlds keep their own folder name; Java's is always "world".
-                        dst = container / item.name if bedrock else root / "world"
-                        if dst.is_dir():
-                            robust_rmtree(dst)
-                        _copy_tree_with_progress(item, dst, on_file=on_copied)
+                    _copy_tree_with_progress(backed_up, dst, on_file=on_copied)
 
             if not is_full or not self.bedrock_runtime_missing(server_id):
                 report(1.0, _("Restored."))

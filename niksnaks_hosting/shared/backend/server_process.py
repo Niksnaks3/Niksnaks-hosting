@@ -1,3 +1,5 @@
+import codecs
+import locale
 import os
 import re
 import subprocess
@@ -7,6 +9,7 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.backend.loader_launch import resolve_launch_args
 from niksnaks_hosting.shared.core.events import EventEmitter
 from niksnaks_hosting.shared.remote.ownership import (
@@ -18,6 +21,7 @@ from niksnaks_hosting.shared.utils.constants import (
     CONSOLE_IN_FILE,
     CONSOLE_LOG_FILE,
     EDITION_JAVA,
+    JAVA_MISSING_PROPERTY_DEFAULTS,
     LAUNCHER_PID_FILE,
     LOADER_FABRIC,
     ServerStatus,
@@ -53,6 +57,39 @@ PID_SCAN_CACHE_SECONDS = 3.0
 
 _pid_scan: tuple[float, dict[str, int]] = (0.0, {})
 _pid_scan_lock = threading.Lock()
+
+
+def _legacy_console_encoding() -> str:
+    """The encoding a server that does not write UTF-8 uses: the system's code page.
+
+    That is a Java server older than Java 18 on Windows, which writes the ANSI code page
+    (cp1252 and the like). Newer Java servers and Bedrock write UTF-8. locale.getencoding()
+    gives that code page even when Python itself runs in UTF-8 mode.
+    """
+    try:
+        return codecs.lookup(locale.getencoding()).name
+    except (LookupError, ValueError):
+        return "utf-8"
+
+
+_LEGACY_CONSOLE_ENCODING = _legacy_console_encoding()
+
+
+def console_text(line: str) -> str:
+    """A line of server output as readable text, in whichever encoding the server wrote it.
+
+    The pipe is read as UTF-8 with surrogateescape, so bytes that are not UTF-8 arrive as
+    lone surrogates. A strict read raised on them instead, which ended the reader thread:
+    the app then showed a running server as stopped, and nothing drained its output any
+    more. A line like that is read again in the system's code page.
+    """
+    if line.isascii():
+        return line
+    try:
+        line.encode("utf-8")
+        return line
+    except UnicodeEncodeError:
+        return line.encode("utf-8", "surrogateescape").decode(_LEGACY_CONSOLE_ENCODING, "replace")
 
 
 def running_server_pids(fresh: bool = False) -> dict[str, int]:
@@ -278,6 +315,27 @@ class ServerProcess(EventEmitter):
                 self._close_console_share()
             self.emit_on_main_thread("status-changed", value)
 
+    def _ensure_server_properties(self) -> None:
+        """Put the settings this app counts on into server.properties before the server reads it.
+
+        Bedrock has to run on transport=nethernet. Java gets the keys whose Minecraft
+        default is not the app's written out when the file lacks them: the server would
+        fill them in itself, and for white-list that has been "on" since 26.3, while the
+        Connect tab -- reading a missing key as off -- went on saying the server was open.
+        Never in the way of starting: a file that cannot be read is left for the server.
+        """
+        try:
+            if self.is_bedrock:
+                from niksnaks_hosting.shared.backend.bedrock_manager import ensure_bedrock_properties
+
+                settings = ensure_bedrock_properties(self.server_dir)
+            else:
+                settings = ConfigManager(self.server_dir).add_missing(JAVA_MISSING_PROPERTY_DEFAULTS)
+        except Exception:
+            return
+        for setting in settings:
+            self._emit_output(f"[Niksnaks-Hosting] Set {setting} in server.properties\n")
+
     def _release_memory_limit(self) -> None:
         if self._memory_limit_job is not None:
             memory_limit.release(self._memory_limit_job)
@@ -294,6 +352,16 @@ class ServerProcess(EventEmitter):
     @property
     def is_running(self) -> bool:
         return self._status in (ServerStatus.RUNNING, ServerStatus.STARTING)
+
+    @property
+    def is_active(self) -> bool:
+        """Whether the server's process may still be up: starting, running, or stopping.
+
+        is_running turns false as soon as a stop is asked for, but the server goes on
+        writing its world for as long as that takes. Anything that touches the server's
+        files, or that would leave the server behind, has to ask this instead.
+        """
+        return self._status in (ServerStatus.STARTING, ServerStatus.RUNNING, ServerStatus.STOPPING)
 
     @property
     def is_bedrock(self) -> bool:
@@ -354,13 +422,7 @@ class ServerProcess(EventEmitter):
                 self._emit_output(f"[Niksnaks-Hosting] Error: {launch_error}\n")
                 return False
 
-            from niksnaks_hosting.shared.backend.bedrock_manager import BedrockManager, ensure_bedrock_properties
-
-            try:
-                for setting in ensure_bedrock_properties(self.server_dir):
-                    self._emit_output(f"[Niksnaks-Hosting] Set {setting} in server.properties\n")
-            except Exception:
-                pass
+            from niksnaks_hosting.shared.backend.bedrock_manager import BedrockManager
 
             env = BedrockManager().launch_env(self.server_dir)
 
@@ -392,6 +454,8 @@ class ServerProcess(EventEmitter):
             loader_name = get_loader_display_name(self.loader_type)
             start_message = f"[Niksnaks-Hosting] Starting {loader_name} server with {self.ram_mb}MB RAM...\n"
 
+        self._ensure_server_properties()
+
         self.status = ServerStatus.STARTING
         self.player_count = 0
         self._emit_players_changed()
@@ -405,6 +469,11 @@ class ServerProcess(EventEmitter):
                 "stderr": subprocess.STDOUT,
                 "cwd": str(self.server_dir),
                 "text": True,
+                # Not the locale's encoding, which is cp1252 on Windows: the server's own
+                # console reader takes UTF-8, and Bedrock and Java 18+ write it. Bytes
+                # that are not UTF-8 get through instead of raising; see console_text.
+                "encoding": "utf-8",
+                "errors": "surrogateescape",
                 "bufsize": 1,
             }
             if env is not None:
@@ -442,7 +511,9 @@ class ServerProcess(EventEmitter):
 
         def _wait_stop():
             try:
-                self._process.wait(timeout=30)
+                # The same grace period every other stop gets. A big modded world can
+                # take most of a minute to save, and killing it partway loses chunks.
+                self._process.wait(timeout=STOP_GRACE_SECONDS)
             except subprocess.TimeoutExpired:
                 self._emit_output("[Niksnaks-Hosting] Server did not stop gracefully, killing...\n")
                 self.kill()
@@ -473,16 +544,20 @@ class ServerProcess(EventEmitter):
             return self._stop_adopted_and_wait(timeout=timeout, on_wait=on_wait)
 
         process = self._process
-        if not self.is_running or not process:
+        if not self.is_active or not process:
             return True
 
-        self.status = ServerStatus.STOPPING
-        self._emit_output("[Niksnaks-Hosting] Saving world and stopping...\n")
+        if self.is_running:
+            self.status = ServerStatus.STOPPING
+            self._emit_output("[Niksnaks-Hosting] Saving world and stopping...\n")
 
-        # Bedrock has no save-all; its own stop flushes the world before it exits.
-        if not self.is_bedrock:
-            self.send_command("save-all flush")
-        self.send_command("stop")
+            # Bedrock has no save-all; its own stop flushes the world before it exits.
+            if not self.is_bedrock:
+                self.send_command("save-all flush")
+            self.send_command("stop")
+        # Otherwise a stop is already under way, from the Stop button or a restart, and the
+        # server is still writing its world. Wait for that one as well: returning straight
+        # away would let quitting close on the server, and a backup start, mid-save.
 
         started = time.monotonic()
         deadline = started + max(1.0, float(timeout))
@@ -562,21 +637,20 @@ class ServerProcess(EventEmitter):
         try:
             self._process.stdin.write(cmd + "\n")
             self._process.stdin.flush()
-        except (BrokenPipeError, OSError):
+        except (OSError, ValueError):
+            # ValueError: the pipe was closed under us, or the text cannot be encoded.
             pass
 
     def _read_output(self):
         try:
             for line in iter(self._process.stdout.readline, ""):
-                if not line:
-                    break
-
-                if self._status == ServerStatus.STARTING and self._is_ready_line(line):
-                    self.status = ServerStatus.RUNNING
-
-                self._update_player_count_from_output(line)
-
-                self._emit_output(line)
+                try:
+                    self._handle_output_line(console_text(line))
+                except Exception:
+                    # One line this app cannot handle is no reason to stop reading.
+                    # Nothing else drains the pipe: once it is full, the server blocks
+                    # on its next write and hangs.
+                    pass
 
         except Exception:
             pass
@@ -598,6 +672,14 @@ class ServerProcess(EventEmitter):
                 self.player_count = 0
                 self._emit_players_changed()
                 self._emit_output("[Niksnaks-Hosting] Server process ended.\n")
+
+    def _handle_output_line(self, line: str) -> None:
+        if self._status == ServerStatus.STARTING and self._is_ready_line(line):
+            self.status = ServerStatus.RUNNING
+
+        self._update_player_count_from_output(line)
+
+        self._emit_output(line)
 
     def _emit_output(self, text: str):
         self.log_history.append(text)

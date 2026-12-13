@@ -334,6 +334,14 @@ DEFAULT_SERVER_PROPERTIES = {
     "enable-query": "false",
 }
 
+# Written into a Java server's server.properties before it starts, but only when the file
+# does not have the key yet: a value already there is the user's. Minecraft fills a missing
+# key in with its own default, and since 26.3 its default for white-list is true -- so a new
+# server came up whitelisted, shutting everybody out, without anyone having switched it on.
+JAVA_MISSING_PROPERTY_DEFAULTS = {
+    "white-list": DEFAULT_SERVER_PROPERTIES["white-list"],
+}
+
 DIFFICULTIES = ["peaceful", "easy", "normal", "hard"]
 
 GAMEMODES = ["survival", "creative", "adventure", "spectator"]

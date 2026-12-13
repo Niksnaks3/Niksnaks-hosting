@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 import tempfile
 import time
@@ -43,6 +44,31 @@ def free_bytes(path: Path | str) -> int:
 
 def install_space_needed(archive_bytes: int) -> int:
     return max(MIN_INSTALL_FREE_BYTES, archive_bytes * INSTALL_SIZE_FACTOR)
+
+
+def replace_file(path: Path, text: str) -> None:
+    """Put *text* at *path* in one step, so a reader sees the old file or the new one.
+
+    The staging file has a name of its own. Another copy of this app, on this computer or
+    writing over SFTP from another one, can be saving the same file at the same moment,
+    and two writers sharing one staging file move each other's half-written files into
+    place. Like every file mkstemp makes, the result can be read by this user only.
+    """
+    fd, staging = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".new")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            # On disk before it replaces the old file, so a power cut leaves one of the
+            # two rather than an empty file.
+            os.fsync(f.fileno())
+        os.replace(staging, path)
+    except BaseException:
+        try:
+            os.unlink(staging)
+        except OSError:
+            pass
+        raise
 
 
 def _prune_stale_scratch() -> None:

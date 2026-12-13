@@ -8,9 +8,11 @@ access.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import threading
@@ -19,17 +21,45 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from niksnaks_hosting.shared.utils.constants import DATA_DIR
+from niksnaks_hosting.shared.utils.storage import replace_file
 
 USERS_FILE = DATA_DIR / "web_users.json"
 SESSION_LIFETIME_S = 30 * 24 * 3600
 LOGIN_FAILURES_ALLOWED = 10
 LOGIN_LOCKOUT_S = 60
+# Wrong tries are forgotten after this long without another one.
+LOGIN_MEMORY_S = 15 * 60
+# Wrong tries are remembered per address and name; past this many, the oldest go first,
+# so a stream of made-up names cannot fill the memory.
+LOGIN_TRACKED_MAX = 4096
+# scrypt holds about 16 MB while it checks a password, so only a few checks run at once
+# and a flood of logins waits its turn instead of eating the app's memory.
+PASSWORD_CHECKS_AT_ONCE = 4
+PASSWORD_CHECK_WAIT_S = 10.0
 
 _SCRYPT = {"n": 2**14, "r": 8, "p": 1}
 
 
 def _hash_password(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, dklen=32, **_SCRYPT)
+
+
+def _keep_private(path: Path) -> None:
+    """The hashes are for this account only; older versions saved them readable by all."""
+    if os.name != "posix":
+        return
+    with contextlib.suppress(OSError):
+        if path.stat().st_mode & 0o077:
+            os.chmod(path, 0o600)
+
+
+class LoginThrottled(Exception):
+    """No password was checked: too many wrong ones lately, or too many logins at once."""
+
+    def __init__(self, retry_after: float, busy: bool = False):
+        super().__init__("too many logins at once" if busy else "too many wrong passwords")
+        self.retry_after = max(1, math.ceil(retry_after))
+        self.busy = busy
 
 
 @dataclass
@@ -59,6 +89,7 @@ class UserStore:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except Exception:
             return
+        _keep_private(self._path)
         for name, item in (raw.get("users") or {}).items():
             if not isinstance(item, dict) or not item.get("salt") or not item.get("hash"):
                 continue
@@ -78,9 +109,7 @@ class UserStore:
             }
         }
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        os.replace(tmp, self._path)
+        replace_file(self._path, json.dumps(payload, indent=2))
 
     @staticmethod
     def valid_username(name: str) -> bool:
@@ -136,28 +165,68 @@ class SessionStore:
         self._users = users
         self._lock = threading.Lock()
         self._sessions: dict[str, tuple[str, float]] = {}  # token -> (username, expires)
-        self._failures: dict[str, tuple[int, float]] = {}  # ip -> (count, locked_until)
+        # (address, name) -> (tries since the last success, locked until, last try).
+        # Keyed on the name as well: behind a reverse proxy every browser arrives from
+        # the proxy's address, and someone guessing at one name must not lock out all.
+        self._tries: dict[tuple[str, str], tuple[int, float, float]] = {}
+        self._checks = threading.BoundedSemaphore(PASSWORD_CHECKS_AT_ONCE)
 
     def login(self, username: str, password: str, client_ip: str) -> str | None:
-        """A session token, or None. Ten wrong tries from one address earn a minute's wait."""
+        """A session token, or None for a wrong name or password.
+
+        Ten tries at one name from one address earn a minute's wait. A try counts from
+        the moment it starts, so sending many at once gets no further than sending them
+        one after another. Raises LoginThrottled during that wait, and when the panel
+        is already checking as many passwords as it will at once.
+        """
+        key = (client_ip, username[:64])
+        with self._lock:
+            self._refuse_if_locked(key, time.time())
+        if not self._checks.acquire(timeout=PASSWORD_CHECK_WAIT_S):
+            raise LoginThrottled(PASSWORD_CHECK_WAIT_S, busy=True)
+        try:
+            with self._lock:
+                self._count_try(key, time.time())
+            user = self._users.verify(username, password)
+        finally:
+            self._checks.release()
+        if not user:
+            return None
         now = time.time()
         with self._lock:
-            count, locked_until = self._failures.get(client_ip, (0, 0.0))
-            if locked_until > now:
-                return None
-        user = self._users.verify(username, password)
-        with self._lock:
-            if not user:
-                count += 1
-                locked = now + LOGIN_LOCKOUT_S if count >= LOGIN_FAILURES_ALLOWED else 0.0
-                if locked:
-                    count = 0
-                self._failures[client_ip] = (count, locked)
-                return None
-            self._failures.pop(client_ip, None)
+            self._tries.pop(key, None)
+            for token, (_name, expires) in list(self._sessions.items()):
+                if expires < now:
+                    del self._sessions[token]
             token = secrets.token_urlsafe(32)
             self._sessions[token] = (user.username, now + SESSION_LIFETIME_S)
             return token
+
+    def _refuse_if_locked(self, key: tuple[str, str], now: float) -> None:
+        _count, locked_until, _last = self._tries.get(key, (0, 0.0, 0.0))
+        if locked_until > now:
+            raise LoginThrottled(locked_until - now)
+
+    def _count_try(self, key: tuple[str, str], now: float) -> None:
+        self._refuse_if_locked(key, now)
+        count = self._tries.get(key, (0, 0.0, 0.0))[0] + 1
+        if count >= LOGIN_FAILURES_ALLOWED:
+            self._tries[key] = (0, now + LOGIN_LOCKOUT_S, now)
+        else:
+            self._tries[key] = (count, 0.0, now)
+        self._forget_old_tries(now)
+
+    def _forget_old_tries(self, now: float) -> None:
+        for key, (_count, locked_until, last) in list(self._tries.items()):
+            if locked_until <= now and now - last > LOGIN_MEMORY_S:
+                del self._tries[key]
+        excess = len(self._tries) - LOGIN_TRACKED_MAX
+        if excess > 0:
+            # A lockout that is still running goes last: forgetting it early would hand
+            # out fresh guesses.
+            order = sorted(self._tries, key=lambda k: (self._tries[k][1] > now, self._tries[k][2]))
+            for key in order[:excess]:
+                del self._tries[key]
 
     def user_for(self, token: str | None) -> WebUser | None:
         if not token:

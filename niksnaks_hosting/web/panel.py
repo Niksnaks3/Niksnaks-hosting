@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import socket
 import threading
 import time
@@ -12,11 +14,48 @@ from niksnaks_hosting.web.api import JOB_TTL_S, Job, PanelHandler
 from niksnaks_hosting.web.auth import SessionStore, UserStore
 from niksnaks_hosting.web.stream import EventHub
 
+# Every connection is served by a thread of its own. Past this many at once, a new one is
+# turned away rather than letting a flood of them take the app, and the Minecraft
+# servers running inside it, down with it. Each open server page holds one.
+MAX_CONNECTIONS = 64
+
+_BUSY_BODY = json.dumps({"error": "The panel is busy; try again in a moment"}).encode()
+_BUSY_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: application/json; charset=utf-8\r\n"
+    b"Content-Length: " + str(len(_BUSY_BODY)).encode() + b"\r\n"
+    b"Retry-After: 5\r\n"
+    b"Connection: close\r\n\r\n" + _BUSY_BODY
+)
+
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True  # a browser still holding an event stream must not delay quitting
     allow_reuse_address = True
     panel: WebPanel
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            with contextlib.suppress(OSError):
+                request.settimeout(1.0)
+                request.sendall(_BUSY_RESPONSE)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()  # no thread was started to hand it back
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class WebPanel:

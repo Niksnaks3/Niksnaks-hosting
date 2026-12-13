@@ -95,6 +95,11 @@ class PlayersMixin:
             return f'allowlist {action} "{name}"'
         return f"whitelist {action} {name}"
 
+    def _whitelist_switch_command(self, enabled: bool) -> str:
+        """The console command that turns the list itself on or off on a running server."""
+        keyword = "allowlist" if self._is_bedrock_server() else "whitelist"
+        return f"{keyword} {'on' if enabled else 'off'}"
+
     def _read_player_list(self, path: Path | None) -> list[dict]:
         if not path or not path.exists():
             return []

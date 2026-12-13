@@ -235,11 +235,11 @@ drawn in the app's own colours:
   - **Mods** — the installed list, removal with dependency clean-up, and Modrinth search
     and install, filtered to the server's Minecraft version and loader.
   - **Settings** — its picture (the one shown in the app and in Minecraft's server
-    list), its message of the day, and the version updater — pick a newer Minecraft
-    version and loader build, and the app makes a full backup, reinstalls the server and
-    moves mods that no longer fit aside, exactly as the app's own updater does.
-    Administrators also get the server's memory, a world or full backup button, and the
-    daily restart and backup schedule.
+    list) and its message of the day. Administrators also get the version updater —
+    pick a newer Minecraft version and loader build, and the app makes a full backup,
+    reinstalls the server and moves mods that no longer fit aside, exactly as the app's
+    own updater does — as well as the server's memory, a world or full backup button,
+    and the daily restart and backup schedule.
 
 A Bedrock server gets the same Settings tab: its picture, its server name (Bedrock's
 version of the message of the day) and an updater that installs Mojang's newer Bedrock
