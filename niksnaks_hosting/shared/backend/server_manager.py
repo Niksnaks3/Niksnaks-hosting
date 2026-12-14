@@ -1,17 +1,23 @@
+import contextlib
 import json
 import os
 import re
 import shutil
 import sys
 import threading
+import time
 import uuid
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
-from niksnaks_hosting.shared.backend.bedrock_manager import BedrockManager, BedrockVersionOption
+from niksnaks_hosting.shared.backend.bedrock_manager import (
+    BEDROCK_PRESERVED_FILES,
+    BedrockManager,
+    BedrockVersionOption,
+)
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.backend.download_manager import DownloadManager
 from niksnaks_hosting.shared.backend.java_manager import JavaManager
@@ -49,7 +55,13 @@ from niksnaks_hosting.shared.utils.constants import (
     ports_bound_by,
     uses_installer,
 )
-from niksnaks_hosting.shared.utils.deletion import delete_registered, register_pending_deletion, robust_rmtree
+from niksnaks_hosting.shared.utils.deletion import (
+    delete_registered,
+    extended_path,
+    register_pending_deletion,
+    robust_rmtree,
+    unregister_pending_deletion,
+)
 from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR
 from niksnaks_hosting.shared.utils.storage import (
     free_bytes,
@@ -65,11 +77,27 @@ from niksnaks_hosting.shared.utils.worlds import level_folder_name, pick_world_d
 REMOTE_SERVERS_DIR = "niksnaks-hosting/servers"
 
 BACKUP_DIR_NAMES = (BACKUPS_DIR, LEGACY_BACKUPS_DIR)
+WORLD_BACKUP_PREFIXES = ("niksnaks-hosting-backup-", "hosty-backup-")
+AUTO_BACKUP_PREFIXES = ("niksnaks-hosting-auto-backup-", "hosty-auto-backup-")
 FULL_BACKUP_PREFIXES = ("niksnaks-hosting-full-backup-", "hosty-full-backup-")
-FULL_BACKUP_NAME_RE = r"^(?:niksnaks-hosting|hosty)-full-backup-(.+)-\d{8}-\d{6}\.zip$"
+FULL_BACKUP_NAME_RE = r"^(?:niksnaks-hosting|hosty)-full-backup-(.+)-\d{8}-\d{6}(?:-\d+)?\.zip$"
+BACKUP_KINDS = (WORLD_BACKUP_PREFIXES, AUTO_BACKUP_PREFIXES, FULL_BACKUP_PREFIXES)
+BACKUP_MAX_AGE_DAYS = 30
+# Kept whatever their age: after a month without backups, the age rule alone would
+# leave only the newest one, and nothing to go back to if that one is bad.
+BACKUPS_KEPT_PER_KIND = 3
+
+UPDATE_WORK_PREFIX = ".niksnaks-hosting-update-"
+LOADER_SCRIPT_FILES = ("run.bat", "run.sh", "user_jvm_args.txt")
 
 # Bedrock ships worlds as .mcworld; our own exports and backups are plain .zip.
 WORLD_ARCHIVE_SUFFIXES = (".mcworld", ".zip")
+
+HOST_UNPACK_PREFIX = ".niksnaks-hosting-unpack-"
+HOST_IMPORT_PREFIX = ".niksnaks-hosting-import-"
+HOST_STAGING_PREFIXES = (HOST_UNPACK_PREFIX, HOST_IMPORT_PREFIX)
+# A whole server's backup can take a slow host well past the usual ten minutes to unpack.
+HOST_UNPACK_TIMEOUT = 3600.0
 
 # What stop_all allows a server when there is no longer a main loop to wait on. The
 # unhurried path is shutdown_all_gracefully, which uses the process default instead.
@@ -167,19 +195,36 @@ def _remove_world_folders(info: "ServerInfo", *folders: Path) -> None:
             raise OSError(_("Could not delete {}. Close any program that is using it and try again.").format(folder))
 
 
+def _remove_on_host_quietly(host, path) -> None:
+    """Clean up after an import or restore. A failure here must not hide how that went."""
+    with contextlib.suppress(Exception):
+        host.ops.remove_tree(host, str(path))
+
+
+def _sweep_host_leftovers(info: "ServerInfo") -> None:
+    """Delete what an earlier import or restore left in the server folder when it was cut off."""
+    host = info.host
+    for item in info.server_dir.iterdir():
+        if item.name.startswith(HOST_STAGING_PREFIXES):
+            host.ops.remove_tree(host, str(item))
+
+
 def _unpack_on_host(info: "ServerInfo", archive):
     """Unpack a zip that is on the server's host into a new folder inside the server."""
     host = info.host
-    staging = info.server_dir / f".niksnaks-hosting-unpack-{uuid.uuid4().hex}"
+    staging = info.server_dir / f"{HOST_UNPACK_PREFIX}{uuid.uuid4().hex}"
     staging.mkdir(parents=True)
-    result = host.ops.extract_archive(host, str(archive), str(staging))
-    if not result.ok:
-        host.ops.remove_tree(host, str(staging))
-        raise OSError(
-            _("Could not unpack {} on {}: {}").format(
-                archive.name, host.name, result.output or _("exit status {}").format(result.exit_status)
+    try:
+        result = host.ops.extract_archive(host, str(archive), str(staging), timeout=HOST_UNPACK_TIMEOUT)
+        if not result.ok:
+            raise OSError(
+                _("Could not unpack {} on {}: {}").format(
+                    archive.name, host.name, result.output or _("exit status {}").format(result.exit_status)
+                )
             )
-        )
+    except BaseException:
+        _remove_on_host_quietly(host, staging)
+        raise
     return staging
 
 
@@ -190,6 +235,89 @@ def _paths_overlap(a: Path, b: Path) -> bool:
         return False
     a, b = a.resolve(), b.resolve()
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+class RuntimeSwapError(Exception):
+    """A new server runtime could not be moved into place. undone says whether the old one is back."""
+
+    def __init__(self, error: Exception, undone: bool):
+        super().__init__(str(error))
+        self.undone = undone
+
+
+def _swap_in_runtime(root: Path, staged: Path, stash: Path, installer: bool) -> None:
+    """Move the old loader runtime from *root* into *stash* and the one in *staged* into *root*."""
+    from niksnaks_hosting.shared.backend.loader_launch import FABRIC_LAUNCH_JAR, LOADER_JAR_GLOBS
+
+    # Only what makes up a runtime. Anything else an installer writes stays behind, so
+    # it can never replace the mods, config or worlds that are already there.
+    incoming = [
+        item
+        for item in staged.iterdir()
+        if item.name == "libraries" or item.name in LOADER_SCRIPT_FILES or item.suffix == ".jar"
+    ]
+    outgoing = {root / item.name for item in incoming} | {root / "server.jar", root / FABRIC_LAUNCH_JAR}
+    if installer:
+        outgoing.update(root / name for name in LOADER_SCRIPT_FILES)
+        for pattern in LOADER_JAR_GLOBS.values():
+            outgoing.update(jar for jar in root.glob(pattern) if "installer" not in jar.name.lower())
+    moves = [(path, stash / path.name) for path in outgoing if path.exists() or path.is_symlink()]
+    moves += [(item, root / item.name) for item in incoming]
+
+    stash.mkdir()
+    done: list[tuple[Path, Path]] = []
+    try:
+        for source, target in moves:
+            source.rename(target)
+            done.append((source, target))
+    except OSError as error:
+        undone = True
+        for source, target in reversed(done):
+            try:
+                target.rename(source)
+            except OSError:
+                undone = False
+        raise RuntimeSwapError(error, undone) from error
+
+
+def _merge_into(root: Path, staged: Path, stash: Path, keep: frozenset[str] = frozenset()) -> None:
+    """Move what *staged* holds into *root* file by file, and the files it replaces into *stash*.
+
+    Folders are merged rather than replaced, so whatever else is in them, such as a pack the
+    user added, stays. A top-level name in *keep* that *root* already has is left alone.
+    """
+    done: list[tuple[Path, Path]] = []
+
+    def move(source: Path, target: Path) -> None:
+        source.rename(target)
+        done.append((source, target))
+
+    def merge(source_dir: Path, target_dir: Path, stash_dir: Path, top: bool) -> None:
+        for item in sorted(source_dir.iterdir()):
+            target = target_dir / item.name
+            if not (target.exists() or target.is_symlink()):
+                move(item, target)
+            elif top and item.name in keep:
+                continue
+            elif item.is_dir() and target.is_dir():
+                merge(item, target, stash_dir / item.name, False)
+            elif item.is_dir() or target.is_dir():
+                raise IsADirectoryError(f"{target} is in the way of the new server files")
+            else:
+                stash_dir.mkdir(parents=True, exist_ok=True)
+                move(target, stash_dir / item.name)
+                move(item, target)
+
+    try:
+        merge(staged, root, stash, True)
+    except OSError as error:
+        undone = True
+        for source, target in reversed(done):
+            try:
+                target.rename(source)
+            except OSError:
+                undone = False
+        raise RuntimeSwapError(error, undone) from error
 
 DAILY_BACKUP_KINDS = ("off", "world", "full")
 DEFAULT_DAILY_TIME = "04:00"
@@ -380,7 +508,7 @@ def _host_record(info: ServerInfo) -> dict:
 
 @dataclass
 class StartRefusal:
-    """Why start_server did not start a server. *kind* is one of missing/busy/mods/port."""
+    """Why start_server did not start a server. *kind* is one of missing/busy/mods/port/closing."""
 
     kind: str
     message: str
@@ -422,6 +550,9 @@ class ServerManager(EventEmitter):
         # with a console reader running against a process nothing points at any more.
         self._process_lock = threading.RLock()
         self._save_lock = threading.RLock()
+        self._backup_name_lock = threading.Lock()
+        self._start_lock = threading.Lock()
+        self._closing = False
         self.java_manager = JavaManager()
         self.download_manager = DownloadManager()
         self.bedrock_manager = BedrockManager()
@@ -862,41 +993,6 @@ class ServerManager(EventEmitter):
             self.start_server(server_id)
         return ok, message
 
-    @staticmethod
-    def _clear_loader_runtime(root: Path) -> None:
-        """Strip whatever loader is installed so an installer writes onto bare ground.
-
-        Forge and NeoForge unpack hundreds of libraries keyed by their own version, and
-        the launcher picks the args file it finds. Leaving an old install behind would
-        let a stale one win, so both are cleared along with Fabric's jars.
-        """
-        from niksnaks_hosting.shared.backend.loader_launch import (
-            FABRIC_LAUNCH_JAR,
-            LOADER_JAR_GLOBS,
-            LOADER_LIBRARY_PATHS,
-        )
-
-        for filename in ("server.jar", FABRIC_LAUNCH_JAR, "run.bat", "run.sh", "user_jvm_args.txt"):
-            try:
-                (root / filename).unlink(missing_ok=True)
-            except Exception:
-                pass
-
-        for pattern in LOADER_JAR_GLOBS.values():
-            for jar in root.glob(pattern):
-                if "installer" in jar.name.lower():
-                    continue
-                try:
-                    jar.unlink(missing_ok=True)
-                except Exception:
-                    pass
-
-        for library_paths in LOADER_LIBRARY_PATHS.values():
-            for library_path in library_paths:
-                loader_libs = root.joinpath(*library_path)
-                if loader_libs.is_dir():
-                    shutil.rmtree(loader_libs, ignore_errors=True)
-
     def update_server_runtime(
         self,
         server_id: str,
@@ -919,8 +1015,8 @@ class ServerManager(EventEmitter):
         if info.is_remote:
             # Everything below runs on this computer: it downloads the installer here,
             # runs it with this machine's Java, and writes the result to this disk. Worse,
-            # it clears the old loader out of the server folder first -- which for a
-            # remote server is the host's folder, and really would be emptied. Refusing
+            # it moves the old loader out of the server folder -- which for a remote server
+            # is the host's folder, while the new one is installed here. Refusing
             # up front is the only safe answer until this is routed through the host the
             # way the create-server wizard already routes a first install.
             return False, _(
@@ -965,17 +1061,68 @@ class ServerManager(EventEmitter):
         if not backup_ok:
             return False, _("Could not create full backup before updating: {}").format(backup_msg)
 
+        try:
+            ok, msg, loader_version = self._install_runtime(
+                root, mc_version, target_loader, loader_version, java_req, progress
+            )
+        except RuntimeSwapError:
+            return False, _(
+                "The new version could not be put in place, and the old one could not be put back "
+                "completely. Restore the full backup {} to get the server working again."
+            ).format(backup_msg)
+        if not ok:
+            return False, _("The update failed and nothing was changed: {}").format(msg)
+
+        info.mc_version = mc_version
+        info.java_version = max(info.java_version, java_req)
+        info.loader_type = target_loader
+        info.loader_version = loader_version
+        self._save()
+        existing_process = self._processes.get(server_id)
+        if existing_process:
+            existing_process.java_path = self.java_manager.get_java_path(info.java_version) or "java"
+            existing_process.loader_type = target_loader
+
+        progress(0.90, _("Checking installed content compatibility"))
+        plan = compatibility_plan or self.scan_update_compatibility(server_id, mc_version, target_loader)
+
+        progress(0.93, _("Updating compatible mods and datapacks"))
+        applied, failed = self.apply_compatible_component_updates(server_id, mc_version, plan, target_loader)
+
+        progress(0.97, _("Moving incompatible files aside"))
+        disabled = self.isolate_incompatible_components(server_id, mc_version, plan)
+
+        self.emit_on_main_thread("server-changed", server_id)
+        progress(1.0, _("Server runtime updated"))
+
+        disabled_count = sum(len(v) for v in disabled.values())
+        detail = _("Updated to Minecraft {}.").format(mc_version) + _(" Updated {} compatible file(s).").format(applied)
+        if disabled_count:
+            detail += _(" Disabled {} incompatible file(s).").format(disabled_count)
+        if failed:
+            detail += _(" {} compatible update(s) failed.").format(failed)
+        return True, detail
+
+    def _install_runtime(
+        self, root: Path, mc_version: str, target_loader: str, loader_version: str, java_req: int, progress
+    ) -> tuple[bool, str, str]:
+        """Install the new runtime in a folder of its own and only then swap it in.
+
+        Returns (ok, error, loader version). The server is left as it was unless the
+        swap itself fails and cannot be undone, which raises RuntimeSwapError.
+        """
         if not self.java_manager.is_java_available(java_req):
             ok, msg = self.java_manager.download_jre_sync(
                 java_req,
                 progress_callback=lambda f, text: progress(0.05 + f * 0.20, text),
             )
             if not ok:
-                return False, _("Failed to download Java {}: {}").format(java_req, msg)
+                return False, _("Failed to download Java {}: {}").format(java_req, msg), loader_version
 
         java_path = self.java_manager.get_java_path(java_req) or self.java_manager.get_java_for_mc(mc_version) or "java"
+        installer = uses_installer(target_loader)
 
-        if uses_installer(target_loader):
+        if installer:
             loader_name = get_loader_display_name(target_loader)
 
             if target_loader == LOADER_NEOFORGE:
@@ -983,7 +1130,8 @@ class ServerManager(EventEmitter):
             else:
                 build = loader_version or self.download_manager.get_forge_recommended_build(mc_version)
             if not build:
-                return False, _("No {} build available for Minecraft {}").format(loader_name, mc_version)
+                missing = _("No {} build available for Minecraft {}").format(loader_name, mc_version)
+                return False, missing, loader_version
             loader_version = build
 
             progress(0.28, _("Downloading {} installer").format(loader_name))
@@ -998,94 +1146,74 @@ class ServerManager(EventEmitter):
                     progress_callback=lambda f, text: progress(0.28 + f * 0.14, text),
                 )
             if not installer_path:
-                return False, _("Failed to download {} installer").format(loader_name)
-
-            self._clear_loader_runtime(root)
-
-            progress(0.44, _("Installing {} server").format(loader_name))
-            if target_loader == LOADER_NEOFORGE:
-                ok, msg = self.download_manager.install_neoforge_server(
-                    java_path=java_path,
-                    installer_jar=installer_path,
-                    mc_version=mc_version,
-                    server_dir=str(root),
-                    progress_callback=lambda f, text: progress(0.44 + f * 0.46, text),
-                )
-            else:
-                ok, msg = self.download_manager.install_forge_server(
-                    java_path=java_path,
-                    installer_jar=installer_path,
-                    mc_version=mc_version,
-                    forge_build=build,
-                    server_dir=str(root),
-                    progress_callback=lambda f, text: progress(0.44 + f * 0.46, text),
-                )
-            if not ok:
-                return False, msg
+                return False, _("Failed to download {} installer").format(loader_name), loader_version
         else:
             progress(0.28, _("Downloading Fabric installer"))
             installer_path = self.download_manager.download_installer(
                 progress_callback=lambda f, text: progress(0.28 + f * 0.12, text),
             )
             if not installer_path:
-                return False, _("Failed to download Fabric installer")
+                return False, _("Failed to download Fabric installer"), loader_version
 
-            for filename in ("server.jar", "fabric-server-launch.jar"):
-                try:
-                    (root / filename).unlink(missing_ok=True)
-                except Exception:
-                    pass
-
-            progress(0.42, _("Downloading Minecraft {} server").format(mc_version))
-            ok, msg = self.download_manager.download_server_jar(
-                mc_version,
-                str(root),
-                progress_callback=lambda f, text: progress(0.42 + f * 0.22, text),
-            )
-            if not ok:
-                return False, msg
-
-            progress(0.66, _("Installing Fabric server"))
-            ok, msg = self.download_manager.install_fabric_server(
-                java_path=java_path,
-                installer_jar=installer_path,
-                mc_version=mc_version,
-                server_dir=str(root),
-                loader_version=loader_version or None,
-                progress_callback=lambda f, text: progress(0.66 + f * 0.30, text),
-            )
-            if not ok:
-                return False, msg
-
-        progress(0.90, _("Checking installed content compatibility"))
-        plan = compatibility_plan or self.scan_update_compatibility(server_id, mc_version, target_loader)
-
-        progress(0.93, _("Updating compatible mods and datapacks"))
-        applied, failed = self.apply_compatible_component_updates(server_id, mc_version, plan, target_loader)
-
-        progress(0.97, _("Moving incompatible files aside"))
-        disabled = self.isolate_incompatible_components(server_id, mc_version, plan)
-
-        info.mc_version = mc_version
-
-        info.java_version = max(info.java_version, java_req)
-        info.loader_type = target_loader
-        info.loader_version = loader_version
-        self._save()
-        existing_process = self._processes.get(server_id)
-        if existing_process:
-            existing_process.java_path = self.java_manager.get_java_path(info.java_version) or "java"
-            existing_process.loader_type = target_loader
-        self.emit_on_main_thread("server-changed", server_id)
-        progress(1.0, _("Server runtime updated"))
-
-        disabled_count = sum(len(v) for v in disabled.values())
-        detail = _("Updated to Minecraft {}.").format(mc_version) + _(" Updated {} compatible file(s).").format(applied)
-        if disabled_count:
-            detail += _(" Disabled {} incompatible file(s).").format(disabled_count)
-        if failed:
-            detail += _(" {} compatible update(s) failed.").format(failed)
-        return True, detail
+        work = root / f"{UPDATE_WORK_PREFIX}{uuid.uuid4().hex}"
+        staged = work / "new"
+        # Journaled so that quitting halfway still gets this folder deleted, at the next launch.
+        register_pending_deletion(work)
+        keep_work = False
+        try:
+            staged.mkdir(parents=True)
+            if installer:
+                progress(0.44, _("Installing {} server").format(loader_name))
+                if target_loader == LOADER_NEOFORGE:
+                    ok, msg = self.download_manager.install_neoforge_server(
+                        java_path=java_path,
+                        installer_jar=installer_path,
+                        mc_version=mc_version,
+                        server_dir=str(staged),
+                        progress_callback=lambda f, text: progress(0.44 + f * 0.46, text),
+                    )
+                else:
+                    ok, msg = self.download_manager.install_forge_server(
+                        java_path=java_path,
+                        installer_jar=installer_path,
+                        mc_version=mc_version,
+                        forge_build=build,
+                        server_dir=str(staged),
+                        progress_callback=lambda f, text: progress(0.44 + f * 0.46, text),
+                    )
+            else:
+                progress(0.42, _("Downloading Minecraft {} server").format(mc_version))
+                ok, msg = self.download_manager.download_server_jar(
+                    mc_version,
+                    str(staged),
+                    progress_callback=lambda f, text: progress(0.42 + f * 0.22, text),
+                )
+                if ok:
+                    progress(0.66, _("Installing Fabric server"))
+                    ok, msg = self.download_manager.install_fabric_server(
+                        java_path=java_path,
+                        installer_jar=installer_path,
+                        mc_version=mc_version,
+                        server_dir=str(staged),
+                        loader_version=loader_version or None,
+                        progress_callback=lambda f, text: progress(0.66 + f * 0.30, text),
+                    )
+            if ok:
+                _swap_in_runtime(root, staged, work / "old", installer)
+        except RuntimeSwapError as e:
+            # What could not be moved back is in work/old, so that folder stays.
+            keep_work = not e.undone
+            if keep_work:
+                raise
+            ok, msg = False, str(e)
+        except OSError as e:
+            ok, msg = False, str(e)
+        finally:
+            if keep_work:
+                unregister_pending_deletion(work)
+            else:
+                delete_registered(work)
+        return ok, msg, loader_version
 
     def install_bedrock_server(
         self,
@@ -1094,7 +1222,7 @@ class ServerManager(EventEmitter):
         progress_callback=None,
         keep_existing_config: bool = False,
     ) -> tuple[bool, str]:
-
+        """Install the Bedrock server files; raises RuntimeSwapError if a failed swap could not be undone."""
         info = self._servers.get(server_id)
         if not info:
             return False, _("Server not found")
@@ -1103,7 +1231,7 @@ class ServerManager(EventEmitter):
             # BedrockManager downloads and unpacks on this computer, which is the wrong
             # disk entirely. The host fetches its own zip, for its own platform, and
             # unpacks it itself -- the same path the create-server wizard uses.
-            from niksnaks_hosting.shared.remote.remote_install import install_remote_bedrock
+            from niksnaks_hosting.shared.remote.remote_install import BedrockSwapError, install_remote_bedrock
 
             try:
                 install_remote_bedrock(
@@ -1113,6 +1241,8 @@ class ServerManager(EventEmitter):
                     progress=progress_callback,
                     keep_existing_config=keep_existing_config,
                 )
+            except BedrockSwapError as e:
+                raise RuntimeSwapError(e, undone=False) from e
             except Exception as e:
                 return False, _("Could not install the Bedrock server on {}: {}").format(
                     info.host.name, e
@@ -1124,12 +1254,7 @@ class ServerManager(EventEmitter):
             self.emit_on_main_thread("server-changed", server_id)
             return True, _("Bedrock server {} installed on {}.").format(option.version, info.host.name)
 
-        ok, msg = self.bedrock_manager.install(
-            option,
-            info.server_dir,
-            progress_callback=progress_callback,
-            keep_existing_config=keep_existing_config,
-        )
+        ok, msg = self._install_bedrock_files(info.server_dir, option, progress_callback, keep_existing_config)
         if not ok:
             return False, msg
 
@@ -1138,6 +1263,54 @@ class ServerManager(EventEmitter):
         self._save()
         self.emit_on_main_thread("server-changed", server_id)
         return True, msg
+
+    def _install_bedrock_files(
+        self, root: Path, option: BedrockVersionOption, progress_callback, keep_existing_config: bool
+    ) -> tuple[bool, str]:
+        """Unpack the package in a folder of its own and only then move its files in.
+
+        The server is left as it was unless the move fails and cannot be undone, which
+        raises RuntimeSwapError.
+        """
+
+        def progress(frac: float, msg: str) -> None:
+            if progress_callback:
+                progress_callback(frac, msg)
+
+        package = self.bedrock_manager.download_package(option, progress_callback=lambda f, m: progress(f * 0.7, m))
+        if not package:
+            return False, _("Failed to download Bedrock server {}").format(option.version)
+
+        root.mkdir(parents=True, exist_ok=True)
+        work = root / f"{UPDATE_WORK_PREFIX}{uuid.uuid4().hex}"
+        # The package's paths run to 124 characters; inside the work folder they pass
+        # Windows' 260-character limit.
+        staged = extended_path(work) / "new"
+        register_pending_deletion(work)
+        keep_work = False
+        try:
+            staged.mkdir(parents=True)
+            ok, msg = self.bedrock_manager.unpack(package, staged, lambda f, m: progress(0.7 + f * 0.3, m))
+            if ok:
+                keep = frozenset(BEDROCK_PRESERVED_FILES) if keep_existing_config else frozenset()
+                _merge_into(extended_path(root), staged, extended_path(work) / "old", keep)
+                msg = _("Bedrock server {} installed").format(option.version)
+        except RuntimeSwapError as e:
+            # What could not be moved back is in work/old, so that folder stays.
+            keep_work = not e.undone
+            if keep_work:
+                raise
+            ok, msg = False, str(e)
+        except OSError as e:
+            ok, msg = False, str(e)
+        finally:
+            if keep_work:
+                unregister_pending_deletion(work)
+            else:
+                delete_registered(work)
+        if ok:
+            progress(1.0, msg)
+        return ok, msg
 
     def update_bedrock_server(
         self,
@@ -1166,6 +1339,7 @@ class ServerManager(EventEmitter):
         # rather than skipped quietly, and rather than refusing the update: the package
         # leaves worlds/ alone and the settings files are put back after it.
         unbacked = ""
+        backup_msg = ""
         if info.is_remote:
             unbacked = _(
                 " No full backup was taken first: backing up a server on another computer"
@@ -1179,14 +1353,22 @@ class ServerManager(EventEmitter):
 
         # Worlds live under worlds/ and are untouched by the package; server.properties,
         # allowlist.json and permissions.json are kept so settings survive the update.
-        ok, msg = self.install_bedrock_server(
-            server_id,
-            option,
-            progress_callback=lambda frac, text: progress(0.05 + frac * 0.95, text),
-            keep_existing_config=True,
-        )
+        try:
+            ok, msg = self.install_bedrock_server(
+                server_id,
+                option,
+                progress_callback=lambda frac, text: progress(0.05 + frac * 0.95, text),
+                keep_existing_config=True,
+            )
+        except RuntimeSwapError as e:
+            if info.is_remote:
+                return False, str(e)
+            return False, _(
+                "The new version could not be put in place, and the old one could not be put back "
+                "completely. Restore the full backup {} to get the server working again."
+            ).format(backup_msg)
         if not ok:
-            return False, msg
+            return False, _("The update failed and nothing was changed: {}").format(msg)
 
         progress(1.0, _("Server runtime updated"))
         return True, _("Updated to Bedrock {}.").format(option.version) + unbacked
@@ -1269,12 +1451,17 @@ class ServerManager(EventEmitter):
 
         foreign = self.bedrock_manager.foreign_binary(info.server_dir, self.bedrock_binary_name(info))
 
-        ok, msg = self.install_bedrock_server(
-            server_id,
-            option,
-            progress_callback=progress,
-            keep_existing_config=True,
-        )
+        try:
+            ok, msg = self.install_bedrock_server(
+                server_id,
+                option,
+                progress_callback=progress,
+                keep_existing_config=True,
+            )
+        except RuntimeSwapError as e:
+            if info.is_remote:
+                return False, str(e)
+            return False, _("Could not put the Bedrock server files in place: {}").format(e)
         if not ok:
             return False, msg
 
@@ -2502,8 +2689,16 @@ class ServerManager(EventEmitter):
             self.playit_manager.configure_voicechat_mod(
                 str(info.server_dir), server_id, voicechat_port=self.get_voicechat_port(server_id)
             )
-        process.start()
+        with self._start_lock:
+            if self._closing:
+                return StartRefusal("closing", _("Niksnaks-Hosting is closing."))
+            process.start()
         return None
+
+    def begin_closing(self) -> None:
+        """Refuse every start from now on, once a start already under way has begun."""
+        with self._start_lock:
+            self._closing = True
 
     def restart_server(self, server_id: str) -> None:
         """Stop, wait for the world to be saved, then start again -- on a worker thread."""
@@ -2561,6 +2756,7 @@ class ServerManager(EventEmitter):
         Servers on a host are left out of it, exactly as they are there: this app going
         away is not a thing that happened to another computer.
         """
+        self.begin_closing()
         self.playit_manager.stop()
         for server_id in self.get_running_local_server_ids():
             process = self._processes.get(server_id)
@@ -2590,6 +2786,9 @@ class ServerManager(EventEmitter):
         Blocking, and slow by design: callers run it on a worker thread and keep a
         progress dialog up, reporting (fraction, title, detail).
         """
+        # A restart, daily task or web panel start landing after the list below was taken
+        # would be killed by stop_all ten seconds later, with no backup.
+        self.begin_closing()
         running = self.get_running_local_server_ids()
         self.playit_manager.stop()
         if not running:
@@ -2816,8 +3015,9 @@ class ServerManager(EventEmitter):
         """The same for a server on a host: upload one zip, unpack it there, then swap the folders."""
         host = info.host
         staging = None
-        uploaded = info.server_dir / f".niksnaks-hosting-import-{uuid.uuid4().hex}.zip"
+        uploaded = info.server_dir / f"{HOST_IMPORT_PREFIX}{uuid.uuid4().hex}.zip"
         try:
+            _sweep_host_leftovers(info)
             try:
                 with scratch_dir("niksnaks-hosting-world-") as td:
                     archive = td / "world.zip"
@@ -2828,7 +3028,8 @@ class ServerManager(EventEmitter):
                     host.upload(archive, uploaded)
                 staging = _unpack_on_host(info, uploaded)
             finally:
-                uploaded.unlink(missing_ok=True)
+                with contextlib.suppress(Exception):
+                    uploaded.unlink(missing_ok=True)
 
             container.mkdir(parents=True, exist_ok=True)
             _remove_world_folders(info, *replaced)
@@ -2838,7 +3039,7 @@ class ServerManager(EventEmitter):
             return False, str(e)
         finally:
             if staging is not None:
-                host.ops.remove_tree(host, str(staging))
+                _remove_on_host_quietly(host, staging)
 
         self.emit_on_main_thread("server-changed", info.id)
         return True, dst.name
@@ -2902,6 +3103,8 @@ class ServerManager(EventEmitter):
         info = self.get_server(server_id)
         if not info:
             return False, _("Server not found")
+        if info.is_remote:
+            return False, _("Backups are only made of servers on this computer.")
 
         process = self._processes.get(server_id)
         if process and process.is_active:
@@ -2915,28 +3118,18 @@ class ServerManager(EventEmitter):
         if not worlds:
             return False, _("No world folder found")
 
-        backups_dir = root / BACKUPS_DIR
-        backups_dir.mkdir(parents=True, exist_ok=True)
+        prefix = AUTO_BACKUP_PREFIXES[0] if auto else WORLD_BACKUP_PREFIXES[0]
+        name = f"{prefix}{datetime.now().strftime('%Y%m%d-%H%M%S')}"
 
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        prefix = "niksnaks-hosting-auto-backup" if auto else "niksnaks-hosting-backup"
-        backup_path = backups_dir / f"{prefix}-{stamp}.zip"
+        def on_file(done: int, total: int) -> None:
+            if progress_callback:
+                progress_callback(done / total, _("Backing up world... {}/{}").format(done, total))
 
         try:
-            with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                world_dir = worlds[0]
-                # Listing first costs a second walk but is what turns the zip loop into a
-                # fraction; without it a backup taken while the app is quitting looks hung.
-                files = [item for item in world_dir.rglob("*") if item.is_file()]
-                total = len(files)
-                for done, item in enumerate(files, start=1):
-                    arc = item.relative_to(root)
-                    zf.write(item, arcname=str(arc).replace("\\", "/"))
-                    if progress_callback:
-                        progress_callback(
-                            done / total if total else 1.0,
-                            _("Backing up world... {}/{}").format(done, total),
-                        )
+            # Listing first costs a second walk but is what turns the zip loop into a
+            # fraction; without it a backup taken while the app is quitting looks hung.
+            files = [item for item in worlds[0].rglob("*") if item.is_file()]
+            backup_path = self._write_backup(root / BACKUPS_DIR, name, root, files, on_file)
         except Exception as e:
             return False, str(e)
 
@@ -2947,6 +3140,8 @@ class ServerManager(EventEmitter):
         info = self.get_server(server_id)
         if not info:
             return False, _("Server not found")
+        if info.is_remote:
+            return False, _("Backups are only made of servers on this computer.")
 
         process = self._processes.get(server_id)
         if process and process.is_active:
@@ -2957,31 +3152,42 @@ class ServerManager(EventEmitter):
             return False, _("Server directory does not exist")
 
         backups_dir = root / BACKUPS_DIR
-        backups_dir.mkdir(parents=True, exist_ok=True)
-
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-
         version = info.mc_version if info.mc_version else "unknown"
-        backup_path = backups_dir / f"niksnaks-hosting-full-backup-{version}-{stamp}.zip"
+        name = f"{FULL_BACKUP_PREFIXES[0]}{version}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
 
         try:
-            with zipfile.ZipFile(backup_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for item in root.rglob("*"):
-                    if not item.is_file():
-                        continue
-
-                    if hasattr(item, "is_relative_to") and item.is_relative_to(backups_dir):
-                        continue
-                    elif str(item).startswith(str(backups_dir)):
-                        continue
-
-                    arc = item.relative_to(root)
-                    zf.write(item, arcname=str(arc).replace("\\", "/"))
+            files = [item for item in root.rglob("*") if item.is_file() and not item.is_relative_to(backups_dir)]
+            backup_path = self._write_backup(backups_dir, name, root, files)
         except Exception as e:
             return False, str(e)
 
         self._cleanup_old_backups(server_id)
         return True, backup_path.name
+
+    def _write_backup(self, backups_dir: Path, name: str, root: Path, files: list[Path], on_file=None) -> Path:
+        """Zip *files* into backups_dir as <name>.zip, a name that only appears once the zip is complete."""
+        backups_dir.mkdir(parents=True, exist_ok=True)
+        part = backups_dir / f".{name}-{uuid.uuid4().hex}.part"
+        # Journaled so that one cut off by a quit is deleted at the next launch.
+        register_pending_deletion(part)
+        try:
+            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
+                for done, item in enumerate(files, start=1):
+                    zf.write(item, arcname=item.relative_to(root).as_posix())
+                    if on_file:
+                        on_file(done, len(files))
+            with self._backup_name_lock:
+                target = backups_dir / f"{name}.zip"
+                copy = 1
+                while target.exists():
+                    copy += 1
+                    target = backups_dir / f"{name}-{copy}.zip"
+                part.rename(target)
+        except BaseException:
+            delete_registered(part)
+            raise
+        unregister_pending_deletion(part)
+        return target
 
     def list_full_backups(self) -> list[FullBackupOption]:
         """Every full backup across all servers, newest first."""
@@ -3161,29 +3367,35 @@ class ServerManager(EventEmitter):
         return True, info.id, info
 
     def _cleanup_old_backups(self, server_id: str) -> None:
+        """Delete this app's backups older than BACKUP_MAX_AGE_DAYS, except the newest few of each kind."""
         if not self.preferences.auto_delete_old_backups:
             return
         info = self.get_server(server_id)
         if not info:
             return
         backups_dir = info.server_dir / BACKUPS_DIR
-        if not backups_dir.exists():
+        if not backups_dir.is_dir():
             return
-        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-        for p in backups_dir.iterdir():
-            if p.suffix != ".zip":
-                continue
+        dated = []
+        for path in backups_dir.glob("*.zip"):
             try:
-                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
-                if mtime < cutoff:
-                    p.unlink()
+                dated.append((path.stat().st_mtime, path))
             except OSError:
                 continue
+        dated.sort(reverse=True)
+        cutoff = time.time() - BACKUP_MAX_AGE_DAYS * 86400
+        for prefixes in BACKUP_KINDS:
+            of_kind = [(mtime, path) for mtime, path in dated if path.name.startswith(prefixes)]
+            for mtime, path in of_kind[BACKUPS_KEPT_PER_KIND:]:
+                if mtime < cutoff:
+                    with contextlib.suppress(OSError):
+                        path.unlink()
 
     def _restore_on_host(self, info: ServerInfo, zip_path, is_full: bool, report) -> None:
         """restore_world_backup for a server on a host, where the backup zip already is."""
         host = info.host
         root = info.server_dir
+        _sweep_host_leftovers(info)
         report(0.05, _("Unpacking backup on {}...").format(host.name))
         staging = _unpack_on_host(info, zip_path)
         try:
@@ -3208,7 +3420,7 @@ class ServerManager(EventEmitter):
             report(0.8, _("Restoring world..."))
             extracted[0].rename(dst)
         finally:
-            host.ops.remove_tree(host, str(staging))
+            _remove_on_host_quietly(host, staging)
 
     def restore_world_backup(self, server_id: str, zip_path: Path, progress_callback=None) -> tuple[bool, str]:
         """Put a backup back on disk, reporting (fraction, message) as it goes.

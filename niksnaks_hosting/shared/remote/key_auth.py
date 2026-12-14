@@ -305,6 +305,8 @@ def revoke_key_script(public_line: str) -> str:
     """The shell that takes this app's key back out of authorized_keys."""
     quoted = shlex.quote(public_line)
     return rf"""
+# In a UTF-8 locale grep takes a line that is not valid UTF-8 for binary and leaves it out of the copy.
+export LC_ALL=C
 ak="$HOME/.ssh/authorized_keys"
 tmp="$ak.niksnaks-tmp"
 key={quoted}

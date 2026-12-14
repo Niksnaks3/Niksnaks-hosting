@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import threading
-import zipfile
-from datetime import datetime
 from pathlib import Path
 
 import gi
@@ -163,50 +161,31 @@ class BackupsMixin:
             self._alert(_("Server is running"), _("Stop the server before creating a backup."))
             return
 
-        root = self._server_dir()
-        bdir = self._backups_dir()
-        if not root or not bdir:
+        if not self._server_info or not self._server_manager:
             self._alert(_("No server selected"), _("Select a server to manage backups."))
             return
 
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        zp = bdir / f"niksnaks-hosting-backup-{stamp}.zip"
         self._backup_busy = True
         if self._create_backup_row:
             self._create_backup_row.set_subtitle(_("Creating backup..."))
 
+        server_id = self._server_info.id
+
         def worker():
-            try:
-                worlds = _world_dirs(root)
-                if not worlds:
-                    raise RuntimeError("No world folder found to back up.")
+            ok, msg = self._server_manager.create_world_backup(server_id)
 
-                with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for world_dir in worlds:
-                        for item in world_dir.rglob("*"):
-                            if not item.is_file():
-                                continue
-                            arc = item.relative_to(root)
-                            zf.write(item, arcname=str(arc).replace("\\", "/"))
-
-                def ui_ok():
-                    self._backup_busy = False
-                    if self._create_backup_row:
-                        self._create_backup_row.set_subtitle(_("Back up world folders only"))
-                    self._refresh_backup_list()
-                    self._toast(_("Saved {}").format(zp.name))
-
-                GLib.idle_add(ui_ok)
-            except Exception as e:
-                err_msg = str(e)
-
-                def ui_err(msg: str = err_msg):
-                    self._backup_busy = False
-                    if self._create_backup_row:
-                        self._create_backup_row.set_subtitle(_("Back up world folders only"))
+            def done():
+                self._backup_busy = False
+                if self._create_backup_row:
+                    self._create_backup_row.set_subtitle(_("Back up world folders only"))
+                self._refresh_backup_list()
+                if ok:
+                    self._toast(_("Saved {}").format(msg))
+                else:
                     self._alert(_("Backup failed"), msg)
+                return False
 
-                GLib.idle_add(ui_err)
+            GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
 

@@ -175,9 +175,11 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
         # screen for servers nothing is about to shut down.
         if self._shutdown_in_progress:
             return True
-        if not self._shutdown_done and self._server_manager.is_any_local_server_running():
-            self._begin_shutdown_sequence()
-            return True
+        if not self._shutdown_done:
+            self._server_manager.begin_closing()
+            if self._server_manager.is_any_local_server_running():
+                self._begin_shutdown_sequence()
+                return True
 
         app = self.get_application()
         if hasattr(app, "_is_held_for_background") and app._is_held_for_background:

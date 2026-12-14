@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -23,6 +25,10 @@ ProgressFn = Callable[[float, str], None]
 # The installers are Java programs, so they run on the host beside the server they are
 # building. Nothing is fetched to this machine and pushed across.
 INSTALL_TIMEOUT = 1800
+
+# Short, because on a Windows host it lengthens every path in the Bedrock package, the
+# longest of which already takes 124 of the 260 characters Windows allows.
+HOST_INSTALL_PREFIX = ".nh-install-"
 
 
 class RemoteLoaderInstaller:
@@ -192,6 +198,10 @@ def _describe_failure(result) -> str:
     return _("it exited with status {} and said nothing.").format(result.exit_status)
 
 
+class BedrockSwapError(SshError):
+    """The new Bedrock files were not all put in place on a host, and the old ones may not all be back."""
+
+
 def install_remote_bedrock(
     host: SshHost,
     server_dir: str,
@@ -206,70 +216,89 @@ def install_remote_bedrock(
     depends on the host's own platform, not this one's, which is why the caller has to
     have asked BedrockManager for that platform's build.
 
-    With *keep_existing_config* this is an update rather than a first install: the
-    package ships its own default server.properties and allow-lists, and unpacking over
-    the top would quietly reset the server's name, port and operators. They are small
-    files, so they are held here across the unpack and put back afterwards -- which is
-    the same thing BedrockManager.install does locally by skipping those members, and
-    cannot be done that way here because the host does its own unpacking.
+    The host unpacks it in a folder of its own and only then moves the files in, so the
+    server is left as it was when that fails, unless the undo fails too, which raises
+    BedrockSwapError. With *keep_existing_config* the server's settings and allow-lists stay.
     """
     from niksnaks_hosting.shared.backend.bedrock_manager import BEDROCK_PRESERVED_FILES, BEDROCK_USER_AGENT
 
     ops = host.ops
     root = host.path(server_dir)
     root.mkdir(parents=True, exist_ok=True)
-    archive = f"{server_dir}/bedrock-server.zip"
-
-    preserved: dict[str, bytes] = {}
-    if keep_existing_config:
-        for name in BEDROCK_PRESERVED_FILES:
-            try:
-                existing = root / name
-                if existing.is_file():
-                    preserved[name] = existing.read_bytes()
-            except Exception:
-                continue
-
-    if progress:
-        progress(0.0, _("Downloading Bedrock {} on {}").format(option.version, host.name))
-    # Mojang's download refuses a request with no user agent, and a plain curl one is
-    # exactly the shape it refuses.
-    host.fetch_url(
-        option.url,
-        archive,
-        progress=(lambda f, n: progress(f * 0.7, _("Downloading Bedrock {}").format(option.version)))
-        if progress
-        else None,
-        timeout=INSTALL_TIMEOUT,
-        user_agent=BEDROCK_USER_AGENT,
-    )
-
-    if progress:
-        progress(0.75, _("Unpacking Bedrock {} on {}").format(option.version, host.name))
-    unpack = ops.extract_archive(host, archive, server_dir)
-    if not unpack.ok:
-        raise SshError(
-            _("Could not unpack the Bedrock server on {}: {}").format(host.name, unpack.output)
+    _sweep_unfinished_installs(host, root)
+    work = root / f"{HOST_INSTALL_PREFIX}{uuid.uuid4().hex[:6]}"
+    staged = work / "new"
+    keep_work = False
+    try:
+        staged.mkdir(parents=True)
+        archive = str(work / "bedrock-server.zip")
+        if progress:
+            progress(0.0, _("Downloading Bedrock {} on {}").format(option.version, host.name))
+        # Mojang's download refuses a request with no user agent, and a plain curl one is
+        # exactly the shape it refuses.
+        host.fetch_url(
+            option.url,
+            archive,
+            progress=(lambda f, n: progress(f * 0.7, _("Downloading Bedrock {}").format(option.version)))
+            if progress
+            else None,
+            timeout=INSTALL_TIMEOUT,
+            user_agent=BEDROCK_USER_AGENT,
         )
-    host.path(archive).unlink(missing_ok=True)
 
-    binary = root / ops.bedrock_binary
-    if not binary.is_file():
-        raise SshError(
-            _("The Bedrock server was unpacked on {} but its program is not in it.").format(host.name)
-        )
-    ops.make_executable(host, host.to_native(binary))
+        if progress:
+            progress(0.75, _("Unpacking Bedrock {} on {}").format(option.version, host.name))
+        unpack = ops.extract_archive(host, archive, str(staged), timeout=INSTALL_TIMEOUT)
+        if not unpack.ok:
+            raise SshError(
+                _("Could not unpack the Bedrock server on {}: {}").format(host.name, unpack.output)
+            )
 
-    for name, data in preserved.items():
+        binary = staged / ops.bedrock_binary
+        if not binary.is_file():
+            raise SshError(
+                _("The Bedrock server was unpacked on {} but its program is not in it.").format(host.name)
+            )
+        ops.make_executable(host, host.to_native(binary))
+
+        keep = BEDROCK_PRESERVED_FILES if keep_existing_config else ()
         try:
-            (root / name).write_bytes(data)
-        except Exception:
-            # The server still runs; it has the package's defaults for this one file,
-            # which is worth far less than failing the whole update over.
-            continue
+            merged = ops.merge_update(host, str(work), str(root), keep, timeout=INSTALL_TIMEOUT)
+            outcome, detail = merged.exit_status, _describe_failure(merged)
+        except SshError as e:
+            outcome, detail = None, str(e)
+        if outcome == 1:
+            raise SshError(_("Could not put the Bedrock server files in place on {}: {}").format(host.name, detail))
+        if outcome != 0:
+            keep_work = True
+            if outcome == 2:
+                raise BedrockSwapError(
+                    _(
+                        "The new files could not all be put in place on {}, and some old ones could not be put "
+                        "back; those are in {}: {}"
+                    ).format(host.name, host.to_native(work / "old"), detail)
+                )
+            raise BedrockSwapError(
+                _(
+                    "It is not known whether the new files were put in place on {}, so try again to make sure "
+                    "they are: {}"
+                ).format(host.name, detail)
+            )
+    finally:
+        if not keep_work:
+            with contextlib.suppress(Exception):
+                ops.remove_tree(host, str(work))
 
     if progress:
         progress(1.0, _("Bedrock {} ready").format(option.version))
+
+
+def _sweep_unfinished_installs(host: SshHost, root) -> None:
+    """Delete what earlier installs left behind, unless it holds old files a failed one could not put back."""
+    with contextlib.suppress(Exception):
+        for item in root.iterdir():
+            if item.name.startswith(HOST_INSTALL_PREFIX) and not (item / "old").exists():
+                host.ops.remove_tree(host, str(item))
 
 
 def install_remote_server(

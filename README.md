@@ -267,11 +267,10 @@ the background — and stops when you quit.
 
 ## 🛠 Development
 
-**Ruff** (line length 120, `py313`) and **mypy** check the code; the tests need no GTK:
+**Ruff** (line length 120, `py313`) and **mypy** check the code:
 
 ```bash
 ruff check .
-python -m unittest
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow before opening a patch.
@@ -329,7 +328,6 @@ niksnaks_hosting/
     │                      # download_manager, playit_manager, bedrock_manager, …
     ├── remote/            # SSH hosts: key auth, Windows/Linux ops, adoption
     └── core/              # event bus
-tests/                     # unittest suite (web panel, mod bookkeeping)
 po/                        # Translations (.pot, .po, LINGUAS, POTFILES)
 packaging/                 # Flatpak, Linux desktop files, Windows installer
 meson.build                # Build definition
@@ -339,7 +337,7 @@ meson.build                # Build definition
 
 Parts of this project were developed with [**Claude Code**](https://claude.com/claude-code),
 Anthropic's agentic coding tool, used as a pair-programming assistant for implementing
-features, profiling hot paths and writing the tests that verify them. Every change was
+features and profiling hot paths. Every change was
 reviewed and tested before landing.
 
 ## 🌍 Translations

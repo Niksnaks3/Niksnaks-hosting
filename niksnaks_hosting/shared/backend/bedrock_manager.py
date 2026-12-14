@@ -131,6 +131,8 @@ class BedrockManager:
                 progress_callback(1.0, _("Using cached Bedrock server"))
             return str(cached_zip)
 
+        # The cache name is trusted as soon as it exists, so only a finished download gets it.
+        partial = cached_zip.with_name(cached_zip.name + ".part")
         try:
             if progress_callback:
                 progress_callback(0.0, _("Downloading Bedrock server..."))
@@ -146,7 +148,7 @@ class BedrockManager:
             total = int(resp.headers.get("content-length", 0))
             downloaded = 0
 
-            with open(cached_zip, "wb") as f:
+            with open(partial, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=65536):
                     f.write(chunk)
                     downloaded += len(chunk)
@@ -158,6 +160,7 @@ class BedrockManager:
                             ),
                         )
 
+            partial.replace(cached_zip)
             if progress_callback:
                 progress_callback(1.0, _("Bedrock server downloaded"))
 
@@ -165,44 +168,35 @@ class BedrockManager:
 
         except Exception as e:
             print(f"Failed to download Bedrock server: {e}")
-            cached_zip.unlink(missing_ok=True)
+            partial.unlink(missing_ok=True)
             return None
 
-    def install(
+    def unpack(
         self,
-        option: BedrockVersionOption,
-        server_dir: str | Path,
+        package: str | Path,
+        destination: Path,
         progress_callback: Callable[[float, str], None] | None = None,
-        keep_existing_config: bool = False,
     ) -> tuple[bool, str]:
-
-        package = self.download_package(
-            option,
-            progress_callback=lambda frac, msg: (progress_callback(frac * 0.7, msg) if progress_callback else None),
-        )
-        if not package:
-            return False, _("Failed to download Bedrock server {}").format(option.version)
-
-        root = Path(server_dir)
-        root.mkdir(parents=True, exist_ok=True)
-
+        """Extract a downloaded package into *destination* and make its server executable."""
         try:
             with zipfile.ZipFile(package) as archive:
                 members = archive.namelist()
                 total = max(1, len(members))
                 for index, member in enumerate(members, start=1):
-                    if keep_existing_config and member in BEDROCK_PRESERVED_FILES and (root / member).exists():
-                        continue
-                    archive.extract(member, root)
+                    archive.extract(member, destination)
                     if progress_callback and index % 250 == 0:
                         progress_callback(
-                            0.7 + (index / total) * 0.3,
+                            index / total,
                             _("Extracting Bedrock server... {}/{}").format(index, total),
                         )
+        except zipfile.BadZipFile as e:
+            # A damaged copy in the cache would fail every later attempt as well.
+            Path(package).unlink(missing_ok=True)
+            return False, _("Failed to extract Bedrock server: {}").format(e)
         except Exception as e:
             return False, _("Failed to extract Bedrock server: {}").format(e)
 
-        binary = self.server_binary(root)
+        binary = self.server_binary(destination)
         if not binary:
             return False, _("Bedrock server executable not found after extraction")
 
@@ -212,10 +206,7 @@ class BedrockManager:
             except Exception:
                 pass
 
-        if progress_callback:
-            progress_callback(1.0, _("Bedrock server {} installed").format(option.version))
-
-        return True, _("Bedrock server {} installed").format(option.version)
+        return True, ""
 
     @staticmethod
     def _root(server_dir: Any):

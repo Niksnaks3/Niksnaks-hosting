@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import urllib.parse
@@ -119,6 +120,7 @@ class CurseForgeFile:
     file_length: int
     server_pack_file_id: int
     is_server_pack: bool
+    sha1: str = ""
 
     @property
     def version_id(self) -> str:
@@ -223,7 +225,16 @@ def _file_to_model(raw: dict[str, Any]) -> CurseForgeFile:
         file_length=int(raw.get("fileLength") or 0),
         server_pack_file_id=int(raw.get("serverPackFileId") or 0),
         is_server_pack=bool(raw.get("isServerPack")),
+        sha1=_sha1_of(raw),
     )
+
+
+def _sha1_of(raw: dict[str, Any]) -> str:
+    """CurseForge numbers its hash algorithms: 1 is SHA-1, 2 is MD5."""
+    for entry in raw.get("hashes") or []:
+        if isinstance(entry, dict) and entry.get("algo") == 1:
+            return str(entry.get("value") or "").strip().lower()
+    return ""
 
 
 def search_modpacks(
@@ -351,22 +362,43 @@ def _download_to_file(
     dest: Path,
     timeout: float = 300.0,
     on_bytes: Callable[[int, int], None] | None = None,
+    size: int = 0,
+    sha1: str = "",
 ) -> None:
-    """Stream a download to disk; pack archives run to hundreds of megabytes."""
+    """Stream a download to disk; pack archives run to hundreds of megabytes.
+
+    *dest* is only replaced once the bytes match the length and SHA-1 CurseForge lists,
+    so a download that fails never leaves a broken file behind.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        with dest.open("wb") as fh:
-            while True:
-                chunk = resp.read(262144)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                done += len(chunk)
-                if on_bytes:
-                    on_bytes(done, total)
+    digest = hashlib.sha1()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            with part.open("wb") as fh:
+                while True:
+                    chunk = resp.read(262144)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    digest.update(chunk)
+                    done += len(chunk)
+                    if on_bytes:
+                        on_bytes(done, total)
+
+        # read() with a size returns b"" when the connection drops early instead of raising.
+        if total and done != total:
+            raise OSError(
+                f"The download of {dest.name} broke off after {human_size(done)} of {human_size(total)}. Try again."
+            )
+        if (sha1 and digest.hexdigest() != sha1) or (not sha1 and size and done != size):
+            raise OSError(f"The download of {dest.name} does not match the file CurseForge lists. Try again.")
+        part.replace(dest)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _merge_server_properties(server_root: Path, incoming: bytes) -> None:
@@ -560,7 +592,14 @@ def _install_from_manifest(
             if progress:
                 progress((start + (end - start) * (done / size)) if size else start, target.name)
 
-        _download_to_file(entry.download_url, target, timeout=timeout, on_bytes=report_bytes)
+        _download_to_file(
+            entry.download_url,
+            target,
+            timeout=timeout,
+            on_bytes=report_bytes,
+            size=entry.file_length,
+            sha1=entry.sha1,
+        )
         result.downloaded_files += 1
         if target.suffix.lower() == ".jar":
             result.managed_mod_files.append(target.name)
@@ -633,7 +672,14 @@ def install_modpack(
             # opening act of a manifest install.
             progress(0.02 + share * (0.55 if result.used_server_pack else 0.06), "")
 
-        _download_to_file(chosen.download_url, archive, timeout=timeout, on_bytes=on_bytes)
+        _download_to_file(
+            chosen.download_url,
+            archive,
+            timeout=timeout,
+            on_bytes=on_bytes,
+            size=chosen.file_length,
+            sha1=chosen.sha1,
+        )
 
         try:
             zipfile.ZipFile(archive).close()

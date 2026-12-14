@@ -112,6 +112,7 @@ def show_preferences_window(
 
     autodelete_row = Adw.SwitchRow(
         title=_("Auto-delete backups older than 30 days"),
+        subtitle=_("The three newest of each kind (world, automatic, full) are always kept"),
     )
     autodelete_row.set_active(preferences.auto_delete_old_backups)
 

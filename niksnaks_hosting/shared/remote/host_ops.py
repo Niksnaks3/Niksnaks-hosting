@@ -78,7 +78,7 @@ class HostOps(ABC):
         return [binary]
 
     @abstractmethod
-    def extract_archive(self, host: SshHost, archive: str, dest: str) -> CommandResult:
+    def extract_archive(self, host: SshHost, archive: str, dest: str, timeout: float | None = None) -> CommandResult:
         """Unpack an archive into a folder, both given as POSIX paths."""
 
     def make_executable(self, host: SshHost, path: str) -> None:
@@ -86,6 +86,15 @@ class HostOps(ABC):
 
     @abstractmethod
     def remove_tree(self, host: SshHost, path: str) -> None: ...
+
+    @abstractmethod
+    def merge_update(self, host: SshHost, work: str, root: str, keep: tuple[str, ...], timeout: float) -> CommandResult:
+        """Move *work*/new into *root* file by file, and the files it replaces into *work*/old.
+
+        Folders are merged, and a top-level name in *keep* that *root* already has is left
+        alone. Exit status 0: done. 1: failed, and every move was undone. 2: the undo failed
+        too, and *work* holds old files, so it has to stay.
+        """
 
     # --------------------------------------------------------------- capabilities
     @abstractmethod
@@ -167,10 +176,10 @@ class PosixOps(HostOps):
             ).format(host.name)
         )
 
-    def extract_archive(self, host: SshHost, archive: str, dest: str) -> CommandResult:
+    def extract_archive(self, host: SshHost, archive: str, dest: str, timeout: float | None = None) -> CommandResult:
         if archive.endswith(".zip"):
-            return host.run(["unzip", "-oq", archive, "-d", dest], timeout=600)
-        return host.run(["tar", "-xzf", archive, "-C", dest, "--no-same-owner"], timeout=600)
+            return host.run(["unzip", "-oq", archive, "-d", dest], timeout=timeout or 600)
+        return host.run(["tar", "-xzf", archive, "-C", dest, "--no-same-owner"], timeout=timeout or 600)
 
     def make_executable(self, host: SshHost, path: str) -> None:
         host.run(["chmod", "+x", path], timeout=20)
@@ -185,6 +194,9 @@ class PosixOps(HostOps):
 
     def remove_tree(self, host: SshHost, path: str) -> None:
         host.run(["rm", "-rf", "--", path], timeout=300)
+
+    def merge_update(self, host: SshHost, work: str, root: str, keep: tuple[str, ...], timeout: float) -> CommandResult:
+        return host.run(["sh", "-c", _MERGE_UPDATE_SH, "sh", work, root, *keep], timeout=timeout)
 
     # --------------------------------------------------------------- capabilities
     def requirements(self, host: SshHost) -> list[str]:
@@ -458,7 +470,7 @@ if ($code -ne 0) {{
             f'-File "{self.to_native(remote)}"'
         )
 
-    def extract_archive(self, host: SshHost, archive: str, dest: str) -> CommandResult:
+    def extract_archive(self, host: SshHost, archive: str, dest: str, timeout: float | None = None) -> CommandResult:
         """bsdtar reads zip as well as tar.gz, and ships with Windows 10 1803 and later."""
         body = f"""$archive = {ps_quote(self.to_native(archive))}
 $dest = {ps_quote(self.to_native(dest))}
@@ -476,7 +488,7 @@ if ($code -ne 0) {{
     # first attempt left behind, or the epilogue reports the archive as unreadable.
     $global:LASTEXITCODE = 0
 }}"""
-        return self.run_script(host, body, timeout=900)
+        return self.run_script(host, body, timeout=timeout or 900)
 
     def remove_tree(self, host: SshHost, path: str) -> None:
         body = (
@@ -485,6 +497,10 @@ if ($code -ne 0) {{
             "Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue }"
         )
         self.run_script(host, body, timeout=300)
+
+    def merge_update(self, host: SshHost, work: str, root: str, keep: tuple[str, ...], timeout: float) -> CommandResult:
+        body = _merge_update_body(self.to_native(work), self.to_native(root), keep)
+        return self.run_script(host, body, timeout=timeout)
 
     # --------------------------------------------------------------- capabilities
     def requirements(self, host: SshHost) -> list[str]:
@@ -640,6 +656,148 @@ foreach ($file in $files) {{
         }}
     }}
 }}"""
+
+
+# ===================================================================  update merge
+# Run as: sh -c SCRIPT sh WORK ROOT [KEEP...]. See HostOps.merge_update. The undo goes by
+# the listing taken first and by where each entry is now, so it needs no log written
+# during the moves, which a full disk could cut short.
+_MERGE_UPDATE_SH = r"""set -u
+# A dropped connection must not stop the moves halfway.
+trap "" HUP PIPE
+work=$1 root=$2
+shift 2
+nl='
+'
+keep=$nl
+for name in "$@"; do keep=$keep$name$nl; done
+cd "$work" || exit 1
+if [ -n "$(find new -name "*$nl*")" ]; then
+    echo "A file name in the package has a line break in it." >&2
+    exit 1
+fi
+list=$(cd new && find . ! -name . -print) || exit 1
+IFS=$nl
+set -f
+
+kept() {
+    case $keep in *"$nl$1$nl"*) return 0 ;; esac
+    return 1
+}
+
+undo() {
+    status=0
+    for rel in $list; do
+        rel=${rel#./}
+        if [ ! -e "new/$rel" ] && [ ! -L "new/$rel" ]; then
+            mv -f -- "$root/$rel" "new/$rel" || { status=1; continue; }
+        fi
+        if [ ! -d "new/$rel" ] && { [ -e "old/$rel" ] || [ -L "old/$rel" ]; }; then
+            mv -f -- "old/$rel" "$root/$rel" || status=1
+        fi
+    done
+    return $status
+}
+
+fail() {
+    undo || exit 2
+    rm -rf -- "$work"
+    exit 1
+}
+
+for rel in $list; do
+    rel=${rel#./}
+    src=new/$rel
+    dest=$root/$rel
+    if [ ! -e "$src" ] && [ ! -L "$src" ]; then
+        continue
+    elif [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
+        mv -f -- "$src" "$dest" || fail
+    elif [ "$rel" = "${rel#*/}" ] && kept "$rel"; then
+        continue
+    elif [ -d "$src" ] && [ -d "$dest" ]; then
+        continue
+    elif [ -d "$src" ] || [ -d "$dest" ]; then
+        printf '%s is in the way of the new server files\n' "$dest" >&2
+        fail
+    else
+        case $rel in
+            */*) stash=old/${rel%/*} ;;
+            *) stash=old ;;
+        esac
+        [ -d "$stash" ] || mkdir -p -- "$stash" || fail
+        mv -f -- "$dest" "old/$rel" || fail
+        mv -f -- "$src" "$dest" || fail
+    fi
+done
+rm -rf -- "$work"
+exit 0
+"""
+
+
+def _merge_update_body(work: str, root: str, keep: tuple[str, ...]) -> str:
+    names = ", ".join(ps_quote(name) for name in keep)
+    return f"""$work = {ps_quote(work)}
+$root = {ps_quote(root)}
+$keep = @({names})
+$moved = New-Object 'System.Collections.Generic.List[object]'
+
+function Test-Entry([string]$path) {{
+    [IO.File]::Exists($path) -or [IO.Directory]::Exists($path)
+}}
+
+function Move-Entry([string]$source, [string]$target) {{
+    if ([IO.Directory]::Exists($source)) {{
+        [IO.Directory]::Move($source, $target)
+    }} else {{
+        [IO.File]::Move($source, $target)
+    }}
+}}
+
+function Merge-Folder([string]$from, [string]$into, [string]$stash, [bool]$top) {{
+    foreach ($item in ([IO.Directory]::GetFileSystemEntries($from) | Sort-Object)) {{
+        $name = [IO.Path]::GetFileName($item)
+        $target = [IO.Path]::Combine($into, $name)
+        if (-not (Test-Entry $target)) {{
+            Move-Entry $item $target
+            $moved.Add(@($item, $target))
+        }} elseif ($top -and ($keep -contains $name)) {{
+            continue
+        }} elseif ([IO.Directory]::Exists($item) -and [IO.Directory]::Exists($target)) {{
+            Merge-Folder $item $target ([IO.Path]::Combine($stash, $name)) $false
+        }} elseif ([IO.Directory]::Exists($item) -or [IO.Directory]::Exists($target)) {{
+            throw "$target is in the way of the new server files"
+        }} else {{
+            [void][IO.Directory]::CreateDirectory($stash)
+            $old = [IO.Path]::Combine($stash, $name)
+            Move-Entry $target $old
+            $moved.Add(@($target, $old))
+            Move-Entry $item $target
+            $moved.Add(@($item, $target))
+        }}
+    }}
+}}
+
+try {{
+    Merge-Folder ([IO.Path]::Combine($work, 'new')) $root ([IO.Path]::Combine($work, 'old')) $true
+}} catch {{
+    $problem = $_.Exception
+    while ($problem.InnerException) {{ $problem = $problem.InnerException }}
+    [Console]::Error.WriteLine($problem.Message)
+    $undone = $true
+    for ($i = $moved.Count - 1; $i -ge 0; $i--) {{
+        try {{
+            Move-Entry $moved[$i][1] $moved[$i][0]
+        }} catch {{
+            [Console]::Error.WriteLine($_.Exception.Message)
+            $undone = $false
+        }}
+    }}
+    if (-not $undone) {{ exit 2 }}
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    exit 1
+}}
+Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue"""
 
 
 # ======================================================================  detection

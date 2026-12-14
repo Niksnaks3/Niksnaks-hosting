@@ -53,6 +53,11 @@ def _os_path(path: Path | str) -> str:
     return p
 
 
+def extended_path(path: Path | str) -> Path:
+    """*path* made absolute, and on Windows in the form MAX_PATH does not limit."""
+    return Path(_os_path(path))
+
+
 def _canonical(path: Path | str) -> str:
     """One spelling per path, so journal entries can be compared."""
     return os.path.normcase(os.path.abspath(str(path)))
