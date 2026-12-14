@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import gi
@@ -10,6 +11,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.utils.constants import LEVEL_TYPE_NAMES, LEVEL_TYPES, is_bedrock
 from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
@@ -339,12 +341,40 @@ class WorldsMixin:
         def on_response(_dialog, response):
             if response != "import" or not self._server_info or not self._server_manager:
                 return
-            ok, msg = self._server_manager.import_world_folder(self._server_info.id, path)
-            if ok:
-                self._toast(_("Imported world {}").format(msg))
-                self._rebuild_lists()
-            else:
-                self._alert(_("Could not import world"), msg)
+            server_manager = self._server_manager
+            server_id = self._server_info.id
+            if not server_manager.try_begin_mod_operation(server_id):
+                self._alert(
+                    _("Could not import world"),
+                    _("Something else is running on this server. Try again when it is done."),
+                )
+                return
+
+            progress = ProgressDialog(_("Importing world"), detail=path.name, icon_name="document-open-symbolic")
+            progress.present(self.get_root())
+            pulse = GLib.timeout_add(250, lambda: progress.update(None) or True)
+
+            def worker():
+                try:
+                    ok, msg = server_manager.import_world_folder(server_id, path)
+                except Exception as e:
+                    ok, msg = False, str(e)
+                finally:
+                    server_manager.end_mod_operation(server_id)
+
+                def done():
+                    GLib.source_remove(pulse)
+                    progress.finish()
+                    if ok:
+                        self._toast(_("Imported world {}").format(msg))
+                        self._rebuild_lists()
+                    else:
+                        self._alert(_("Could not import world"), msg)
+                    return False
+
+                GLib.idle_add(done)
+
+            threading.Thread(target=worker, daemon=True).start()
 
         confirm.connect("response", on_response)
         confirm.present(self.get_root())

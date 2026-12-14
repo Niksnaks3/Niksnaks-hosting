@@ -306,12 +306,18 @@ def revoke_key_script(public_line: str) -> str:
     quoted = shlex.quote(public_line)
     return rf"""
 ak="$HOME/.ssh/authorized_keys"
+tmp="$ak.niksnaks-tmp"
+key={quoted}
 [ -f "$ak" ] || exit 0
-# grep -v exits 1 when it prints nothing, which is exactly the case where this app's
-# key was the only line in the file -- so its status is not the thing to test.
-grep -vxF {quoted} "$ak" > "$ak.niksnaks-tmp" || true
-mv "$ak.niksnaks-tmp" "$ak"
-chmod 600 "$ak"
+total=$(grep -c '' "$ak"); [ $? -le 1 ] || exit 1
+matches=$(grep -cxF -- "$key" "$ak"); [ $? -le 1 ] || exit 1
+[ "$matches" -gt 0 ] || exit 0
+rm -f "$tmp"
+# grep exits 1 when it prints nothing, which is the case where this key was the only line.
+grep -vxF -- "$key" "$ak" > "$tmp"; [ $? -le 1 ] || {{ rm -f "$tmp"; exit 1; }}
+# A failed write can still exit 0 or 1, so the copy has to be counted before it replaces the original.
+kept=$(grep -c '' "$tmp"); [ $? -le 1 ] && [ "$kept" -eq $((total - matches)) ] || {{ rm -f "$tmp"; exit 1; }}
+chmod 600 "$tmp" && mv -f "$tmp" "$ak" || {{ rm -f "$tmp"; exit 1; }}
 """
 
 

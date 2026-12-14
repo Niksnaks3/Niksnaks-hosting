@@ -95,6 +95,9 @@ def robust_rmtree(path: Path | str, max_attempts: int = 1 + len(_RETRY_DELAYS)) 
     Never raises. A symlink is unlinked, not followed, so a link inside a trash
     folder cannot reach out and delete what it points at.
     """
+    # A RemotePath is neither, and its str() would name a folder on this computer.
+    if not isinstance(path, (str, os.PathLike)):
+        return False
     target = _os_path(path)
     for attempt in range(max(1, max_attempts)):
         if attempt:

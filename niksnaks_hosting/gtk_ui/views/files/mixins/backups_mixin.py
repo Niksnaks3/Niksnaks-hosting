@@ -301,9 +301,12 @@ class BackupsMixin:
             self._alert(_("No server selected"), _("Select a server before restoring a backup."))
             return
 
-        self._backup_busy = True
         server_id = self._server_info.id
         server_manager = self._server_manager
+        if not server_manager.try_begin_mod_operation(server_id):
+            self._alert(_("Restore failed"), _("Something else is running on this server. Try again when it is done."))
+            return
+        self._backup_busy = True
 
         # A restore unpacks the archive and then copies a world into place, which runs
         # long enough on a big world that a toast alone looks like nothing is happening.
@@ -315,11 +318,16 @@ class BackupsMixin:
         progress.present(self.get_root())
 
         def worker():
-            ok, msg = server_manager.restore_world_backup(
-                server_id,
-                zp,
-                progress_callback=lambda fraction, message: progress.update(fraction, detail=message),
-            )
+            try:
+                ok, msg = server_manager.restore_world_backup(
+                    server_id,
+                    zp,
+                    progress_callback=lambda fraction, message: progress.update(fraction, detail=message),
+                )
+            except Exception as e:
+                ok, msg = False, str(e)
+            finally:
+                server_manager.end_mod_operation(server_id)
 
             def done():
                 progress.finish()

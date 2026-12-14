@@ -97,18 +97,19 @@ def withdraw_server(host: SshHost, server_id: str) -> bool:
 
 
 def _read(config: Any) -> dict[str, Any]:
-    """The host's list as it stands. A file that cannot be read is treated as empty.
+    """The host's list as it stands; raises when it exists but cannot be read.
 
     Read afresh every time rather than remembered: the far app rewrites this file
     whenever anybody renames a server over there, and writing back a copy from minutes
     ago would undo it.
     """
     try:
-        data = json.loads(config.read_text(errors="replace"))
-    except Exception:
+        text = config.read_text()
+    except FileNotFoundError:
         return {"servers": []}
+    data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.get("servers"), list):
-        return {"servers": []}
+        raise ValueError(f"{config} is not a server list")
     data["servers"] = [entry for entry in data["servers"] if isinstance(entry, dict)]
     return data
 

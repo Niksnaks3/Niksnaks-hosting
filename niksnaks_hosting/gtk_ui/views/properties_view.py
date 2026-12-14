@@ -861,6 +861,10 @@ class PropertiesView(Gtk.Box):
             if not mc_version or not loader_version:
                 show_mod_review()
                 return
+            server_id = self._server_info.id
+            if not self._server_manager.try_begin_mod_operation(server_id):
+                self._show_toast(_("Something else is running on this server. Try again when it is done."), timeout=5)
+                return
             primary_btn.set_sensitive(False)
             cancel_btn.set_sensitive(False)
             primary_btn.set_label(_("Update"))
@@ -879,14 +883,19 @@ class PropertiesView(Gtk.Box):
                 GLib.idle_add(update_progress)
 
             def worker():
-                ok, msg = self._server_manager.update_server_runtime(
-                    self._server_info.id,
-                    mc_version,
-                    loader_version,
-                    progress_callback=progress,
-                    compatibility_plan=compatibility_plan,
-                    loader_type=self._server_info.loader_type,
-                )
+                try:
+                    ok, msg = self._server_manager.update_server_runtime(
+                        server_id,
+                        mc_version,
+                        loader_version,
+                        progress_callback=progress,
+                        compatibility_plan=compatibility_plan,
+                        loader_type=self._server_info.loader_type,
+                    )
+                except Exception as e:
+                    ok, msg = False, str(e)
+                finally:
+                    self._server_manager.end_mod_operation(server_id)
 
                 def done():
                     if ok:
@@ -1011,6 +1020,9 @@ class PropertiesView(Gtk.Box):
             if idx < 0 or idx >= len(options):
                 return
             option = options[idx]
+            if not server_manager.try_begin_mod_operation(server_info.id):
+                self._show_toast(_("Something else is running on this server. Try again when it is done."), timeout=5)
+                return
 
             primary_btn.set_sensitive(False)
             cancel_btn.set_sensitive(False)
@@ -1027,12 +1039,19 @@ class PropertiesView(Gtk.Box):
                 GLib.idle_add(update)
 
             def worker():
-                if repairing:
-                    ok, msg = server_manager.repair_bedrock_runtime(
-                        server_info.id, option, progress_callback=progress
-                    )
-                else:
-                    ok, msg = server_manager.update_bedrock_server(server_info.id, option, progress_callback=progress)
+                try:
+                    if repairing:
+                        ok, msg = server_manager.repair_bedrock_runtime(
+                            server_info.id, option, progress_callback=progress
+                        )
+                    else:
+                        ok, msg = server_manager.update_bedrock_server(
+                            server_info.id, option, progress_callback=progress
+                        )
+                except Exception as e:
+                    ok, msg = False, str(e)
+                finally:
+                    server_manager.end_mod_operation(server_info.id)
 
                 def done():
                     if ok:

@@ -148,7 +148,7 @@ def _count_files(root: Path) -> int:
     return sum(len(files) for _parent, _subdirs, files in os.walk(root))
 
 
-def _remove_world_folders(*folders: Path) -> None:
+def _remove_world_folders(info: "ServerInfo", *folders: Path) -> None:
     """Delete the world folders that a reset, an import or a restore replaces.
 
     Only the folders named here are touched. Raises OSError if one cannot be removed
@@ -158,8 +158,29 @@ def _remove_world_folders(*folders: Path) -> None:
     for folder in folders:
         if not (folder.exists() or folder.is_symlink()):
             continue
-        if not robust_rmtree(folder):
+        if info.is_remote:
+            info.host.ops.remove_tree(info.host, str(folder))
+            gone = not folder.exists()
+        else:
+            gone = robust_rmtree(folder)
+        if not gone:
             raise OSError(_("Could not delete {}. Close any program that is using it and try again.").format(folder))
+
+
+def _unpack_on_host(info: "ServerInfo", archive):
+    """Unpack a zip that is on the server's host into a new folder inside the server."""
+    host = info.host
+    staging = info.server_dir / f".niksnaks-hosting-unpack-{uuid.uuid4().hex}"
+    staging.mkdir(parents=True)
+    result = host.ops.extract_archive(host, str(archive), str(staging))
+    if not result.ok:
+        host.ops.remove_tree(host, str(staging))
+        raise OSError(
+            _("Could not unpack {} on {}: {}").format(
+                archive.name, host.name, result.output or _("exit status {}").format(result.exit_status)
+            )
+        )
+    return staging
 
 
 def _paths_overlap(a: Path, b: Path) -> bool:
@@ -2693,7 +2714,7 @@ class ServerManager(EventEmitter):
 
         try:
             container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(container / level_name, world_dir)
+            _remove_world_folders(info, container / level_name, world_dir)
 
             world_dir.mkdir(parents=True, exist_ok=True)
             cfg = ConfigManager(root)
@@ -2771,31 +2792,18 @@ class ServerManager(EventEmitter):
         # server's own world, picked in the file chooser. Deleting first would lose both.
         if any(_paths_overlap(src, folder) for folder in replaced):
             return False, _("This is the server's own world folder. Choose a copy stored somewhere else.")
+        if info.is_remote:
+            return self._replace_world_on_host(info, src, container, dst, replaced)
         try:
             container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(*replaced)
+            _remove_world_folders(info, *replaced)
         except OSError as e:
             # Nothing has been copied yet, so there is nothing to clean up either.
             return False, str(e)
 
         try:
-            # Bedrock worlds carry their settings inside the level, not in server.properties,
-            # and their level.dat is not the Java NBT format this reader understands.
-            seed, wtype = ("", "")
-            if not bedrock:
-                from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
-
-                seed, wtype = get_world_info(src)
-
             shutil.copytree(src, dst)
-            cfg = ConfigManager(root)
-            cfg.load()
-            if not bedrock:
-                cfg.set_value("level-name", "world")
-                cfg.set_value("level-seed", seed or "")
-                if wtype:
-                    cfg.set_value("level-type", wtype)
-            cfg.save()
+            self._point_config_at_world(root, bedrock, src)
         except Exception as e:
             if dst.exists():
                 robust_rmtree(dst)
@@ -2803,6 +2811,54 @@ class ServerManager(EventEmitter):
 
         self.emit_on_main_thread("server-changed", info.id)
         return True, dst.name
+
+    def _replace_world_on_host(self, info: ServerInfo, src: Path, container, dst, replaced) -> tuple[bool, str]:
+        """The same for a server on a host: upload one zip, unpack it there, then swap the folders."""
+        host = info.host
+        staging = None
+        uploaded = info.server_dir / f".niksnaks-hosting-import-{uuid.uuid4().hex}.zip"
+        try:
+            try:
+                with scratch_dir("niksnaks-hosting-world-") as td:
+                    archive = td / "world.zip"
+                    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+                        for item in src.rglob("*"):
+                            if item.is_file():
+                                zf.write(item, arcname="world/" + item.relative_to(src).as_posix())
+                    host.upload(archive, uploaded)
+                staging = _unpack_on_host(info, uploaded)
+            finally:
+                uploaded.unlink(missing_ok=True)
+
+            container.mkdir(parents=True, exist_ok=True)
+            _remove_world_folders(info, *replaced)
+            (staging / "world").rename(dst)
+            self._point_config_at_world(info.server_dir, is_bedrock(info.edition), src)
+        except Exception as e:
+            return False, str(e)
+        finally:
+            if staging is not None:
+                host.ops.remove_tree(host, str(staging))
+
+        self.emit_on_main_thread("server-changed", info.id)
+        return True, dst.name
+
+    @staticmethod
+    def _point_config_at_world(root, bedrock: bool, src: Path) -> None:
+        # Bedrock worlds carry their settings inside the level, not in server.properties,
+        # and their level.dat is not the Java NBT format this reader understands.
+        if bedrock:
+            return
+        from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
+
+        seed, wtype = get_world_info(src)
+        cfg = ConfigManager(root)
+        cfg.load()
+        cfg.set_value("level-name", "world")
+        cfg.set_value("level-seed", seed or "")
+        if wtype:
+            cfg.set_value("level-type", wtype)
+        cfg.save()
 
     def export_world_zip(self, server_id: str, world: str | Path, destination: str | Path) -> tuple[bool, str]:
         info = self.get_server(server_id)
@@ -3124,6 +3180,36 @@ class ServerManager(EventEmitter):
             except OSError:
                 continue
 
+    def _restore_on_host(self, info: ServerInfo, zip_path, is_full: bool, report) -> None:
+        """restore_world_backup for a server on a host, where the backup zip already is."""
+        host = info.host
+        root = info.server_dir
+        report(0.05, _("Unpacking backup on {}...").format(host.name))
+        staging = _unpack_on_host(info, zip_path)
+        try:
+            if is_full:
+                report(0.5, _("Clearing old server files..."))
+                kept = (*BACKUP_DIR_NAMES, staging.name)
+                _remove_world_folders(info, *(item for item in root.iterdir() if item.name not in kept))
+                report(0.8, _("Restoring files..."))
+                for item in staging.iterdir():
+                    if item.name not in BACKUP_DIR_NAMES:
+                        item.rename(root / item.name)
+                return
+
+            extracted = self._iter_world_dirs(staging)
+            if not extracted:
+                raise OSError(_("This backup does not contain any world data."))
+            container = root / BEDROCK_WORLDS_DIR if is_bedrock(info.edition) else root
+            container.mkdir(parents=True, exist_ok=True)
+            dst = container / self._configured_level_name(root)
+            report(0.5, _("Clearing the old world..."))
+            _remove_world_folders(info, dst)
+            report(0.8, _("Restoring world..."))
+            extracted[0].rename(dst)
+        finally:
+            host.ops.remove_tree(host, str(staging))
+
     def restore_world_backup(self, server_id: str, zip_path: Path, progress_callback=None) -> tuple[bool, str]:
         """Put a backup back on disk, reporting (fraction, message) as it goes.
 
@@ -3151,6 +3237,14 @@ class ServerManager(EventEmitter):
             return False, _("Backup file not found")
 
         is_full = zip_path.name.startswith(FULL_BACKUP_PREFIXES)
+
+        if info.is_remote:
+            try:
+                self._restore_on_host(info, zip_path, is_full, report)
+            except Exception as e:
+                return False, str(e)
+            report(1.0, _("Restored."))
+            return True, _("Restored.")
 
         try:
             with scratch_dir("niksnaks-hosting-restore-") as td:
@@ -3210,7 +3304,7 @@ class ServerManager(EventEmitter):
 
                     copy_total = _count_files(backed_up)
                     report(0.51, _("Clearing the old world..."))
-                    _remove_world_folders(dst)
+                    _remove_world_folders(info, dst)
 
                     report(0.55, _("Restoring world..."))
                     _copy_tree_with_progress(backed_up, dst, on_file=on_copied)
