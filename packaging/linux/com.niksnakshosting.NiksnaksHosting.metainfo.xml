@@ -47,6 +47,17 @@
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
+    <release version="1.7.0" date="2026-12-15">
+      <description>
+        <ul>
+          <li>Resetting a world, importing one or restoring a backup no longer deletes modpack folders, and all three now also work for servers on another computer</li>
+          <li>A backup cut off halfway no longer leaves a broken file, and a failed version update leaves the server as it was</li>
+          <li>Java servers on Minecraft 26.3 and newer no longer switch the allow list on by themselves, and turning it on or off works right away</li>
+          <li>The Stop button gives the world up to two minutes to save instead of 30 seconds, and a server that prints unusual characters no longer freezes</li>
+          <li>In the web panel, only administrators can update a server to a new Minecraft version, and logging in is better protected against password guessing</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.6.4" date="2026-12-06">
       <description>
         <ul>

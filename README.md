@@ -10,7 +10,7 @@ A desktop app that creates, runs and looks after Minecraft servers — Java or B
 this computer or on another one — and can hand them out to friends through a web panel.
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.6.4-brightgreen.svg)](https://github.com/Niksnaks3/Niksnaks-hosting/releases)
+[![Version](https://img.shields.io/badge/version-1.7.0-brightgreen.svg)](https://github.com/Niksnaks3/Niksnaks-hosting/releases)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg)](#-installation)
 [![Python](https://img.shields.io/badge/python-3.13%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![GTK4](https://img.shields.io/badge/GTK-4%20%2F%20libadwaita-4A86CF.svg?logo=gnome&logoColor=white)](https://gtk.org/)
@@ -287,11 +287,17 @@ The download page in [`website/`](website) is served from the same Pages site at
 so it never needs editing for a new version. Changes to it go live through
 [`website.yml`](.github/workflows/website.yml), which leaves the Flatpak repo in `repo/` alone.
 
-1. Raise `__version__` in `niksnaks_hosting/version.py`.
+1. Raise the version in all four places:
+   - `__version__` in `niksnaks_hosting/version.py` (the builds and the tag check read it)
+   - `version` in `pyproject.toml`
+   - the version badge at the top of this README
+   - a new `<release>` entry at the top of `<releases>` in
+     `packaging/linux/com.niksnakshosting.NiksnaksHosting.metainfo.xml`
+     (GNOME Software shows the newest entry as the update's version)
 2. Commit, then tag and push:
 
    ```bash
-   git tag Release-1.6.0 && git push origin Release-1.6.0
+   git tag Release-1.7.0 && git push origin Release-1.7.0
    ```
 
 One-time setup:
