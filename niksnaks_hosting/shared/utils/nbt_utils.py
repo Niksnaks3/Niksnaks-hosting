@@ -2,6 +2,7 @@ import gzip
 import struct
 from pathlib import Path
 
+
 class _NbtReader:
     def __init__(self, data: bytes):
         self.data = data

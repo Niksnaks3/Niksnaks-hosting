@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -17,6 +15,7 @@ PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
 from .mixins import LocalIpMixin, PlayersMixin, PlayitMixin
 from .utils import *
+
 
 class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
     def __init__(self):

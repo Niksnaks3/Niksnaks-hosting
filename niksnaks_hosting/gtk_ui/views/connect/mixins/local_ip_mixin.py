@@ -15,6 +15,7 @@ PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
 from ..utils import *
 
+
 class LocalIpMixin:
     def _make_local_network_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(

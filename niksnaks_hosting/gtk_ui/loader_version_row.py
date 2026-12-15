@@ -10,6 +10,7 @@ from niksnaks_hosting.shared.backend.download_manager import (
 )
 from niksnaks_hosting.shared.utils.constants import get_loader_display_name, uses_installer
 
+
 def build_loader_version_row() -> Adw.ComboRow:
 
     row = Adw.ComboRow(

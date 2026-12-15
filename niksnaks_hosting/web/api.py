@@ -732,7 +732,9 @@ class PanelHandler(BaseHTTPRequestHandler):
         if is_bedrock(info.edition):
             # Mojang offers one release and one preview build; the preview is only on
             # offer when it is ahead of what the server has, as in the GTK dialog.
-            options = [o for o in manager.bedrock_versions(info) if ServerManager.is_version_after(o.version, info.mc_version)]
+            options = [
+                o for o in manager.bedrock_versions(info) if ServerManager.is_version_after(o.version, info.mc_version)
+            ]
             self._json(
                 {
                     "current": info.mc_version,

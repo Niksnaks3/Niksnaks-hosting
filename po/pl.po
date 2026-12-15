@@ -81,7 +81,10 @@ msgid ""
 "Are you sure you want to delete \"{}\"?\n"
 "\n"
 "{}"
-msgstr "Czy masz pewność, że chcesz usunąć \"{}\"?"
+msgstr ""
+"Czy masz pewność, że chcesz usunąć \"{}\"?\n"
+"\n"
+"{}"
 
 #: niksnaks_hosting/gtk_ui/application.py:366
 msgid "All server files will be permanently deleted."
@@ -424,6 +427,12 @@ msgstr "Nie udało się pobrać JRE: {}"
 #: niksnaks_hosting/shared/backend/download_manager.py:103
 msgid "Downloading Fabric installer..."
 msgstr "Pobieranie instalatora Fabric..."
+
+#: niksnaks_hosting/gtk_ui/dialogs/create_server.py:1718
+#: niksnaks_hosting/shared/backend/download_manager.py:550
+#, python-brace-format
+msgid "Downloading {} installer..."
+msgstr "Pobieranie instalatora {}..."
 
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:578
 #: niksnaks_hosting/shared/backend/server_manager.py:252

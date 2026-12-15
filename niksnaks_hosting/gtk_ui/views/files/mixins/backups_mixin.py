@@ -20,6 +20,7 @@ from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_
 
 from ..utils import *
 
+
 class BackupsMixin:
     def _backups_dir(self) -> Path | None:
         root = self._server_dir()

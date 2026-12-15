@@ -1,12 +1,14 @@
 import re
 import threading
 import time
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import requests
 
+from niksnaks_hosting.shared.backend.loader_launch import is_loader_installed
 from niksnaks_hosting.shared.utils.constants import (
     CACHE_DIR,
     FABRIC_GAME_VERSIONS_URL,
@@ -14,6 +16,7 @@ from niksnaks_hosting.shared.utils.constants import (
     FABRIC_LOADER_VERSIONS_URL,
     FORGE_PROMOTIONS_URL,
     FORGE_VERSIONS_URL,
+    LOADER_FABRIC,
     LOADER_FORGE,
     LOADER_NEOFORGE,
     NEOFORGE_LEGACY_VERSIONS_URL,
@@ -29,7 +32,6 @@ from niksnaks_hosting.shared.utils.constants import (
     normalize_loader,
     parse_mc_version,
 )
-from niksnaks_hosting.shared.backend.loader_launch import is_loader_installed
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
 
 MOJANG_VERSION_MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json"
@@ -173,40 +175,12 @@ class DownloadManager:
         url, version = self.fetch_installer_info()
         if not url:
             return None
-
-        cached_jar = CACHE_DIR / f"fabric-installer-{version}.jar"
-        if cached_jar.exists():
-            if progress_callback:
-                progress_callback(1.0, _("Using cached installer"))
-            return str(cached_jar)
-
-        try:
-            if progress_callback:
-                progress_callback(0.0, _("Downloading Fabric installer..."))
-
-            resp = requests.get(url, stream=True, timeout=60)
-            resp.raise_for_status()
-
-            total = int(resp.headers.get("content-length", 0))
-            downloaded = 0
-
-            with open(cached_jar, "wb") as f:
-                for chunk in resp.iter_content(chunk_size=8192):
-                    f.write(chunk)
-                    downloaded += len(chunk)
-                    if total > 0 and progress_callback:
-                        frac = downloaded / total
-                        progress_callback(frac, _("Downloading installer... {:.0f} KB").format(downloaded / 1024))
-
-            if progress_callback:
-                progress_callback(1.0, _("Installer downloaded"))
-
-            return str(cached_jar)
-
-        except Exception as e:
-            print(f"Failed to download installer: {e}")
-            cached_jar.unlink(missing_ok=True)
-            return None
+        return self._download_installer_jar(
+            url,
+            CACHE_DIR / f"fabric-installer-{version}.jar",
+            get_loader_display_name(LOADER_FABRIC),
+            progress_callback,
+        )
 
     def _fetch_mojang_manifest(self) -> dict | None:
         if self._mojang_manifest:
@@ -564,11 +538,13 @@ class DownloadManager:
         progress_callback: Callable[[float, str], None] | None = None,
     ) -> str | None:
 
-        if cached_jar.exists():
+        if zipfile.is_zipfile(cached_jar):
             if progress_callback:
                 progress_callback(1.0, _("Using cached installer"))
             return str(cached_jar)
 
+        # Later runs reuse the cached jar without downloading, so it only gets that name once complete.
+        part = cached_jar.with_name(cached_jar.name + ".part")
         try:
             if progress_callback:
                 progress_callback(0.0, _("Downloading {} installer...").format(loader_name))
@@ -579,7 +555,7 @@ class DownloadManager:
             total = int(resp.headers.get("content-length", 0))
             downloaded = 0
 
-            with open(cached_jar, "wb") as f:
+            with open(part, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=8192):
                     f.write(chunk)
                     downloaded += len(chunk)
@@ -587,15 +563,17 @@ class DownloadManager:
                         frac = downloaded / total
                         progress_callback(frac, _("Downloading installer... {:.0f} KB").format(downloaded / 1024))
 
-            if progress_callback:
-                progress_callback(1.0, _("Installer downloaded"))
-
-            return str(cached_jar)
-
+            if not zipfile.is_zipfile(part):
+                raise OSError("the download is not a complete jar")
+            part.replace(cached_jar)
         except Exception as e:
             print(f"Failed to download {loader_name} installer: {e}")
-            cached_jar.unlink(missing_ok=True)
+            part.unlink(missing_ok=True)
             return None
+
+        if progress_callback:
+            progress_callback(1.0, _("Installer downloaded"))
+        return str(cached_jar)
 
     def install_forge_server(
         self,

@@ -22,6 +22,7 @@ _SSL_CONTEXT = make_ssl_context()
 
 from ..utils import *
 
+
 class PlayersMixin:
     def _append_players_groups(self, page: Adw.PreferencesPage):
         whitelist_group = Adw.PreferencesGroup(title=_("Whitelist"))

@@ -9,6 +9,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk
 from niksnaks_hosting.shared.utils.constants import TEMP_DIR
 from niksnaks_hosting.shared.utils.image_utils import convert_to_png, load_pixbuf
 
+
 class IconPickerDialog(Adw.Dialog):
     """Pick a picture for a server. Says which file to use; never where it goes.
 

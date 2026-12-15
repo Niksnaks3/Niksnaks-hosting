@@ -11,10 +11,12 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk, Pango
 
-from ..utils import *
 from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
-from niksnaks_hosting.shared.utils.constants import LOADER_FABRIC, get_loader_display_name, normalize_loader
 from niksnaks_hosting.shared.backend import mod_installer
+from niksnaks_hosting.shared.utils.constants import LOADER_FABRIC, get_loader_display_name, normalize_loader
+
+from ..utils import *
+
 
 class ModrinthMixin:
     def _server_loader(self) -> str:

@@ -18,6 +18,7 @@ from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
 
 from ..utils import *
 
+
 class WorldsMixin:
     def _is_bedrock_server(self) -> bool:
         return bool(self._server_info) and is_bedrock(self._server_info.edition)

@@ -26,6 +26,7 @@ PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
 from ..utils import *
 
+
 class PlayitMixin:
     def _server_loader(self) -> str:
         if self._server_info:
@@ -1088,7 +1089,7 @@ class PlayitMixin:
         loader = self._server_loader()
         versions = modrinth_client.get_project_versions(project_id)
         for version in versions:
-            loaders = [str(l).lower() for l in (version.loaders or [])]
+            loaders = [str(name).lower() for name in (version.loaders or [])]
             if mc_version in (version.game_versions or []) and loader in loaders:
                 return version
         return None
@@ -1204,7 +1205,9 @@ class PlayitMixin:
         names = ", ".join(title for _project_id, title in mods)
         loader_name = get_loader_display_name(self._server_loader())
         dialog.set_body(
-            _("This tunnel needs {}. Niksnaks-Hosting can install compatible {} versions automatically.").format(names, loader_name)
+            _("This tunnel needs {}. Niksnaks-Hosting can install compatible {} versions automatically.").format(
+                names, loader_name
+            )
         )
 
         dialog.add_response("cancel", _("Cancel"))
@@ -1251,7 +1254,9 @@ class PlayitMixin:
                     if warnings:
                         warn = Adw.AlertDialog()
                         warn.set_heading(_("Some mods were not installed"))
-                        warn.set_body(_("{}\n\nNiksnaks-Hosting will create the tunnel anyway.").format("\n".join(warnings)))
+                        warn.set_body(
+                            _("{}\n\nNiksnaks-Hosting will create the tunnel anyway.").format("\n".join(warnings))
+                        )
                         warn.add_response("ok", _("OK"))
                         warn.set_default_response("ok")
                         warn.set_close_response("ok")

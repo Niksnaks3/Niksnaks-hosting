@@ -74,7 +74,9 @@ class ConsoleView(Gtk.Box):
         self.append(input_shell)
 
     def _create_tags(self):
-        self._tag_niksnaks_hosting = self._buffer.create_tag("niksnaks-hosting", foreground="#5fa57b", weight=Pango.Weight.BOLD)
+        self._tag_niksnaks_hosting = self._buffer.create_tag(
+            "niksnaks-hosting", foreground="#5fa57b", weight=Pango.Weight.BOLD
+        )
         self._tag_info = self._buffer.create_tag("info")
         self._tag_warn = self._buffer.create_tag("warn", foreground="#e0af68")
         self._tag_error = self._buffer.create_tag("error", foreground="#f7768e")

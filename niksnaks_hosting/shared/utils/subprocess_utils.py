@@ -4,6 +4,7 @@ import subprocess
 import sys
 from typing import Any
 
+
 def hidden_subprocess_kwargs() -> dict[str, Any]:
     if sys.platform != "win32":
         return {}

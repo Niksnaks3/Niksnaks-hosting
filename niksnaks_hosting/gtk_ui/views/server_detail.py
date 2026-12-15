@@ -14,6 +14,7 @@ from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerMan
 from niksnaks_hosting.shared.backend.server_process import ServerProcess
 from niksnaks_hosting.shared.utils.constants import ServerStatus
 
+
 class ServerDetailView(Gtk.Box):
     def __init__(self, server_manager: ServerManager, toast_overlay=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)

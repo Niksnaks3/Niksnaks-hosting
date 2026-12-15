@@ -448,18 +448,19 @@ class WindowsTrayManager:
         return img
 
     def _find_svg_path(self) -> Path | None:
+        svg_name = "com.niksnakshosting.NiksnaksHosting.svg"
         if getattr(sys, "frozen", False):
             bundle_dir = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
             candidates = [
-                bundle_dir / "share" / "icons" / "hicolor" / "scalable" / "apps" / "com.niksnakshosting.NiksnaksHosting.svg",
-                bundle_dir / "icons" / "com.niksnakshosting.NiksnaksHosting.svg",
-                bundle_dir / "com.niksnakshosting.NiksnaksHosting.svg",
+                bundle_dir / "share" / "icons" / "hicolor" / "scalable" / "apps" / svg_name,
+                bundle_dir / "icons" / svg_name,
+                bundle_dir / svg_name,
             ]
             for candidate in candidates:
                 if candidate.exists():
                     return candidate
 
-        dev_path = Path(__file__).resolve().parents[3] / "packaging" / "linux" / "com.niksnakshosting.NiksnaksHosting.svg"
+        dev_path = Path(__file__).resolve().parents[3] / "packaging" / "linux" / svg_name
         if dev_path.exists():
             return dev_path
         return None

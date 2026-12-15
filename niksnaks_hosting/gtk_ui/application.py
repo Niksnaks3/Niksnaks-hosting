@@ -23,6 +23,7 @@ from niksnaks_hosting.shared.utils.deletion import (
     unregister_pending_deletion,
 )
 
+
 class NiksnaksHostingApplication(Adw.Application):
     def __init__(self):
         super().__init__(

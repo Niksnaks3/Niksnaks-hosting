@@ -6,6 +6,7 @@ from gi.repository import Adw, Gtk
 
 from niksnaks_hosting.shared.utils.constants import APP_ID, APP_NAME, APP_VERSION, APP_WEBSITE
 
+
 def show_about_dialog(parent):
     about = Adw.AboutDialog()
     about.set_application_name(APP_NAME)

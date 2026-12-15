@@ -16,6 +16,7 @@ from niksnaks_hosting.shared.backend.playit_config import load_playit_config, sa
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
 
+
 def _open_uri(uri: str) -> bool:
     try:
         if webbrowser.open(uri):

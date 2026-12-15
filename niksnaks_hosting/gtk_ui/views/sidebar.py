@@ -10,6 +10,7 @@ from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerMan
 from niksnaks_hosting.shared.utils.constants import ServerStatus
 from niksnaks_hosting.shared.utils.image_utils import load_texture
 
+
 class ServerRow(Adw.ActionRow):
     def __init__(self, server_info: ServerInfo, server_manager: ServerManager):
         super().__init__()

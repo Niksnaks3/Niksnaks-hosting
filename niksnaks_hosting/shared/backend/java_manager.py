@@ -13,6 +13,7 @@ import requests
 from niksnaks_hosting.shared.utils.constants import JRES_DIR, get_adoptium_jre_download_info, get_required_java_version
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
 
+
 class JavaManager:
     def __init__(self):
         self._system_java_version: int | None = None

@@ -17,6 +17,7 @@ from niksnaks_hosting.shared.remote.ownership import (
     other_owner,
     owner_on_this_machine,
 )
+from niksnaks_hosting.shared.utils import memory_limit
 from niksnaks_hosting.shared.utils.constants import (
     CONSOLE_IN_FILE,
     CONSOLE_LOG_FILE,
@@ -31,7 +32,6 @@ from niksnaks_hosting.shared.utils.constants import (
     normalize_edition,
     normalize_loader,
 )
-from niksnaks_hosting.shared.utils import memory_limit
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
 
 LOG_HISTORY_LINES = 1000

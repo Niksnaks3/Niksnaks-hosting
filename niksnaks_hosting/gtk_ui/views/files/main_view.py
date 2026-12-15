@@ -16,8 +16,8 @@ from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
-from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name, is_bedrock
 from niksnaks_hosting.shared.remote.paths import is_remote
+from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name, is_bedrock
 from niksnaks_hosting.shared.utils.deletion import (
     TRASH_DIR_NAME,
     delete_registered,
@@ -27,6 +27,7 @@ from niksnaks_hosting.shared.utils.deletion import (
 
 from .mixins import BackupsMixin, CurseForgeMixin, ModrinthMixin, ModsMixin, PlayersMixin, WorldsMixin
 from .utils import *
+
 
 class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, CurseForgeMixin, WorldsMixin):
     def __init__(self):

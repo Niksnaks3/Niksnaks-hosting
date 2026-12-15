@@ -18,6 +18,7 @@ from niksnaks_hosting.shared.backend.server_manager import ServerManager
 from niksnaks_hosting.shared.utils.constants import DATA_DIR
 from niksnaks_hosting.shared.utils.storage import free_bytes, human_size
 
+
 def _open_data_folder() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 

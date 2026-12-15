@@ -7,6 +7,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.shared.backend.stats import ServerStats
 
+
 class SparklineWidget(Gtk.DrawingArea):
     def __init__(self, color_rgb=(0.373, 0.647, 0.482), max_points=60):
         super().__init__()

@@ -9,6 +9,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gtk
 
 from niksnaks_hosting.shared.utils.constants import APP_ID
 
+
 class WelcomeView(Gtk.Box):
     def __init__(self):
         super().__init__()
@@ -30,7 +31,7 @@ class WelcomeView(Gtk.Box):
 
         icon = Gtk.Image()
         icon.set_pixel_size(96)
-        icon_path = Path(__file__).resolve().parents[3] / "packaging" / "linux" / "com.niksnakshosting.NiksnaksHosting.svg"
+        icon_path = Path(__file__).resolve().parents[3] / "packaging" / "linux" / f"{APP_ID}.svg"
         if icon_path.exists():
             try:
                 pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(icon_path), 128, 128, True)

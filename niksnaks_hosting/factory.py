@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from typing import Protocol
 
-import niksnaks_hosting.i18n
+# Imported for its side effect: it installs the _() every module's strings go through.
+import niksnaks_hosting.i18n  # noqa: F401
+
 
 class NiksnaksHostingApp(Protocol):
     def run(self, argv: list[str]) -> int: ...

@@ -17,6 +17,7 @@ from niksnaks_hosting.shared.backend.mod_installer import ModState, find_jar
 
 from ..utils import *
 
+
 class ModsMixin:
     def _begin_mod_operation(self) -> str | None:
         if not self._server_info or not self._server_manager:

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from niksnaks_hosting.factory import create_application
 
+
 def _prepend_env_path(name: str, value: Path) -> None:
     value_text = str(value)
     current = os.environ.get(name)

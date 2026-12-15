@@ -4,6 +4,7 @@ from typing import Any
 
 from niksnaks_hosting.shared.remote.paths import is_remote
 
+
 class ConfigManager:
     def __init__(self, server_dir: Any):
         # A folder on another machine arrives as a RemotePath and has to stay one;

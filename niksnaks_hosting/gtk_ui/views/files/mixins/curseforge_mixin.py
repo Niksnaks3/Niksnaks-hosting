@@ -13,8 +13,9 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from ..utils import *
 from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name
+
+from ..utils import *
 
 CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
 

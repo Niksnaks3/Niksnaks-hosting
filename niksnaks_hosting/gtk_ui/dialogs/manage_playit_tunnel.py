@@ -6,6 +6,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GObject, Gtk
 
+
 class ManagePlayitTunnelDialog(Adw.Dialog):
     __gsignals__ = {
         "regenerate": (GObject.SignalFlags.RUN_FIRST, None, ()),
