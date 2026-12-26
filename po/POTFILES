@@ -10,6 +10,7 @@ niksnaks_hosting/gtk_ui/dialogs/playit_setup.py
 niksnaks_hosting/gtk_ui/dialogs/preferences.py
 niksnaks_hosting/gtk_ui/dialogs/progress_dialog.py
 niksnaks_hosting/gtk_ui/dialogs/shortcuts.py
+niksnaks_hosting/gtk_ui/dialogs/update_version.py
 niksnaks_hosting/gtk_ui/views/console_view.py
 niksnaks_hosting/gtk_ui/views/connect/main_view.py
 niksnaks_hosting/gtk_ui/views/connect/mixins/local_ip_mixin.py
