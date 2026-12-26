@@ -1081,6 +1081,32 @@ class PlayitManager(EventEmitter):
             return True, _("{} tunnel ready: {}").format(display_name, endpoint), endpoint
         return True, _("{} tunnel created on {} port {}").format(display_name, protocol.upper(), port), ""
 
+    def _delete_tunnels(self, tunnels: list[Tunnel]) -> tuple[bool, set[str]]:
+        """Delete tunnels and clear them from the servers that use them.
+
+        Returns whether any went, and the ids of those that did.
+        """
+        deleted_any = False
+        deleted_hostnames: list[str] = []
+        deleted_ids: set[str] = set()
+        for tunnel in tunnels:
+            if self._delete_tunnel(tunnel):
+                deleted_any = True
+                if tunnel.hostname:
+                    deleted_hostnames.append(str(tunnel.hostname))
+                if tunnel.id:
+                    deleted_ids.add(str(tunnel.id))
+
+        for server_id, info in list(self._active_server_ids.items()):
+            if info.get("tunnel_id") in deleted_ids:
+                info["endpoint"] = ""
+                info["tunnel_id"] = None
+                self._emit_endpoint_changed(server_id)
+            elif info.get("endpoint") in deleted_hostnames:
+                info["endpoint"] = ""
+                self._emit_endpoint_changed(server_id)
+        return deleted_any, deleted_ids
+
     def _regenerate_tunnel_for_protocol(
         self,
         server_id: str,
@@ -1103,27 +1129,7 @@ class PlayitManager(EventEmitter):
             port = self._resolve_tunnel_port(server_dir, protocol, bedrock_port=bedrock_port)
             display_name = _("Java") if protocol == "tcp" else _("Bedrock")
 
-        candidates = self._list_tunnels_for_port(port, protocol)
-
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
-        for sid, sinfo in list(self._active_server_ids.items()):
-            if sinfo.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._active_server_ids[sid]["tunnel_id"] = None
-                self._emit_endpoint_changed(sid)
-            elif sinfo.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._emit_endpoint_changed(sid)
+        deleted_any, _ids = self._delete_tunnels(self._list_tunnels_for_port(port, protocol))
 
         ok, msg, endpoint = self._add_tunnel_for_protocol(
             server_id,
@@ -1169,28 +1175,9 @@ class PlayitManager(EventEmitter):
         if not candidates:
             return False, _("No {} tunnel found").format(display_name.lower())
 
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
+        deleted_any, _ids = self._delete_tunnels(candidates)
         if not deleted_any:
             return False, _("Failed to delete {} tunnel").format(display_name.lower())
-
-        for server_id, info in list(self._active_server_ids.items()):
-            if info.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[server_id]["endpoint"] = ""
-                self._active_server_ids[server_id]["tunnel_id"] = None
-                self._emit_endpoint_changed(server_id)
-            elif info.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[server_id]["endpoint"] = ""
-                self._emit_endpoint_changed(server_id)
 
         return True, _("{} tunnel deleted").format(display_name)
 
@@ -1199,26 +1186,7 @@ class PlayitManager(EventEmitter):
         if not candidates:
             return True, _("no tunnels to delete")
 
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
-        for sid, sinfo in list(self._active_server_ids.items()):
-            if sinfo.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._active_server_ids[sid]["tunnel_id"] = None
-                self._emit_endpoint_changed(sid)
-            elif sinfo.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._emit_endpoint_changed(sid)
-
+        deleted_any, deleted_ids = self._delete_tunnels(candidates)
         if not deleted_any:
             return False, _("failed to delete tunnels for port {}").format(port)
         return True, _("deleted {} tunnel(s) for port {}").format(len(deleted_ids), port)

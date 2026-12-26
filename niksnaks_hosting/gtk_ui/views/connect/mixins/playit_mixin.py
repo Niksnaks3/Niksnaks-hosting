@@ -102,11 +102,9 @@ class PlayitMixin:
             return
         save_playit_config(info.server_dir, {**load_playit_config(info.server_dir), endpoint_key: endpoint})
 
-    def _propagate_tunnel_endpoint(self, server_id: str, endpoint_key: str, port: int, new_endpoint: str) -> None:
-        """Give the other servers whose tunnel is on the same port the new address too."""
-        if not self._server_manager:
-            return
-
+    def _others_with_tunnel_on_port(self, server_id: str, endpoint_key: str, port: int) -> list:
+        """Every other server with a tunnel of this kind that points at the same port."""
+        found = []
         for info in self._server_manager.servers:
             if info.id == server_id:
                 continue
@@ -118,53 +116,29 @@ class PlayitMixin:
                     other_port = self._server_manager.playit_manager.read_server_port(str(info.server_dir))
                 elif endpoint_key == "bedrock_endpoint":
                     other_port = self._bedrock_tunnel_port(info)
-                elif endpoint_key == "voicechat_endpoint":
-                    other_port = int(cfg.get("voicechat_port", 24454))
                 else:
-                    continue
-                if other_port != port:
-                    continue
-                cfg[endpoint_key] = new_endpoint
-                self._server_manager.playit_manager.set_endpoint_for(info.id, new_endpoint)
+                    other_port = int(cfg.get("voicechat_port", 24454))
+            except Exception:
+                continue
+            if other_port == port:
+                found.append(info)
+        return found
+
+    def _propagate_tunnel_endpoint(self, server_id: str, endpoint_key: str, port: int, new_endpoint: str) -> None:
+        """Give the other servers whose tunnel is on the same port the new address too."""
+        if not self._server_manager:
+            return
+        for info in self._others_with_tunnel_on_port(server_id, endpoint_key, port):
+            self._server_manager.playit_manager.set_endpoint_for(info.id, new_endpoint)
+            try:
                 save_playit_config(
-                    str(info.server_dir),
-                    {
-                        "secret": str(cfg.get("secret", "")).strip(),
-                        "enabled": bool(cfg.get("enabled", False)),
-                        "setup_complete": bool(cfg.get("setup_complete", False)),
-                        "auto_start": bool(cfg.get("auto_start", True)),
-                        "auto_install": bool(cfg.get("auto_install", True)),
-                        "java_endpoint": str(cfg.get("java_endpoint", "")).strip(),
-                        "bedrock_endpoint": str(cfg.get("bedrock_endpoint", "")).strip(),
-                        "voicechat_endpoint": str(cfg.get("voicechat_endpoint", "")).strip(),
-                        "bedrock_port": int(cfg.get("bedrock_port", 19132)),
-                        "voicechat_port": int(cfg.get("voicechat_port", 24454)),
-                    },
+                    info.server_dir, {**load_playit_config(info.server_dir), endpoint_key: new_endpoint}
                 )
             except Exception:
                 pass
 
     def _has_other_server_with_tunnel_on_port(self, server_id: str, endpoint_key: str, port: int) -> bool:
-        for info in self._server_manager.servers:
-            if info.id == server_id:
-                continue
-            try:
-                cfg = load_playit_config(info.server_dir)
-                if not str(cfg.get(endpoint_key, "")).strip():
-                    continue
-                if endpoint_key == "java_endpoint":
-                    other_port = self._server_manager.playit_manager.read_server_port(str(info.server_dir))
-                elif endpoint_key == "bedrock_endpoint":
-                    other_port = self._bedrock_tunnel_port(info)
-                elif endpoint_key == "voicechat_endpoint":
-                    other_port = int(cfg.get("voicechat_port", 24454))
-                else:
-                    continue
-                if other_port == port:
-                    return True
-            except Exception:
-                continue
-        return False
+        return bool(self._others_with_tunnel_on_port(server_id, endpoint_key, port))
 
     def _on_auto_start_toggled(self, *_args):
         if self._suppress_config_updates:
