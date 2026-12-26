@@ -279,7 +279,7 @@ class UndoTests(SwitchCase):
         self.assertIn("X", ModState(self.b.server_dir).read_mods()["mods"])
 
 
-class ConnectTabTests(SwitchCase):
+class ConnectTabCase(SwitchCase):
     def setUp(self):
         super().setUp()
         from niksnaks_hosting.gtk_ui.views.connect import main_view
@@ -302,6 +302,8 @@ class ConnectTabTests(SwitchCase):
         config = load_playit_config(info.server_dir)
         return {k: v for k, v in config.items() if k.endswith("_endpoint") and v}
 
+
+class ConnectTabTests(ConnectTabCase):
     def test_a_new_java_tunnel(self):
         self.patch(self.playit, "add_java_tunnel", self.after_switch((True, "ok", "a.playit.gg:1")))
         self.view._on_manage_java_tunnel()
@@ -384,3 +386,38 @@ class RemotePollTests(SwitchCase):
         with mock.patch.object(ModState, "read_incompatible", side_effect=AssertionError("asked the host")) as read:
             self.assertEqual(view._build_disabled_snapshot(), ())
         read.assert_not_called()
+
+
+class DeleteTunnelTests(ConnectTabCase):
+    KINDS = {"java": "Java", "bedrock": "Bedrock", "voicechat": "Voice Chat"}
+
+    def setUp(self):
+        super().setUp()
+        from niksnaks_hosting.gtk_ui.views.connect.mixins import playit_mixin
+
+        self.answer_dialogs(playit_mixin, "delete")
+        self.toasts: list[str] = []
+        self.alerts: list[str] = []
+        self.patch(self.view, "_toast", lambda text, **_kw: self.toasts.append(text))
+        self.patch(self.view, "_alert", lambda title, _body: self.alerts.append(title))
+        self.patch(self.playit, "_ensure_api_ready", lambda **_kw: (True, ""))
+
+    def delete(self, kind: str) -> None:
+        self.toasts.clear()
+        self.alerts.clear()
+        config = load_playit_config(self.a.server_dir)
+        save_playit_config(self.a.server_dir, {**config, f"{kind}_endpoint": "a.playit.gg:1"})
+        self.view.set_server(self.a, self.manager)
+        getattr(self.view, f"_on_delete_{kind}_tunnel")()
+        self.assertTrue(self.run_main_loop_until(lambda: self.toasts or self.alerts))
+
+    def test_the_tunnel_on_the_port_of_the_server_is_the_one_deleted(self):
+        config = load_playit_config(self.a.server_dir)
+        save_playit_config(self.a.server_dir, {**config, "bedrock_port": 19140, "voicechat_port": 24460})
+        looked_at = []
+        self.patch(self.playit, "_list_tunnels_for_port", lambda *port: looked_at.append(port) or [])
+
+        for kind in self.KINDS:
+            self.delete(kind)
+
+        self.assertEqual(looked_at, [(25001, "tcp"), (19140, "udp"), (24460, "udp")])

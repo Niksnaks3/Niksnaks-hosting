@@ -960,12 +960,14 @@ class PlayitMixin:
             info = self._server_info
             server_dir = str(info.server_dir)
             secret = str(self._cfg.get("secret", "")).strip()
+            port = self._bedrock_tunnel_port(info)
 
             def run():
                 ok, msg = self._server_manager.playit_manager.delete_bedrock_tunnel(
                     server_dir,
                     secret=secret,
                     auto_install=True,
+                    bedrock_port=port,
                 )
 
                 def ui_done():
@@ -1010,12 +1012,14 @@ class PlayitMixin:
             info = self._server_info
             server_dir = str(info.server_dir)
             secret = str(self._cfg.get("secret", "")).strip()
+            port = self._server_manager.get_voicechat_port(info.id)
 
             def run():
                 ok, msg = self._server_manager.playit_manager.delete_voicechat_tunnel(
                     server_dir,
                     secret=secret,
                     auto_install=True,
+                    voicechat_port=port,
                 )
 
                 def ui_done():
