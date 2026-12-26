@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import itertools
 import shutil
 import threading
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 
@@ -27,6 +29,11 @@ from niksnaks_hosting.shared.utils.deletion import (
 
 from .mixins import BackupsMixin, CurseForgeMixin, ModrinthMixin, ModsMixin, WorldsMixin
 from .utils import _format_size, _is_descendant_of, _open_path, _open_uri, _world_dimension_dirs, _world_dirs
+
+
+def _by_title(entries: dict[str, dict]) -> list[tuple[str, dict]]:
+    """Records of ModState in the order they are listed, by title or else by id."""
+    return sorted(entries.items(), key=lambda item: (str(item[1].get("title", "")).strip() or item[0]).lower())
 
 
 class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin, WorldsMixin):
@@ -285,197 +292,159 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             return
 
         self._refresh_backups_row_subtitle()
-
         self._ensure_modpack_version_numbers_async()
 
         self._clear_group_rows(self._worlds_group, self._world_rows)
-
-        if self._mods_expander:
-            for row in list(self._mod_rows):
-                try:
-                    self._mods_expander.remove(row)
-                except Exception:
-                    pass
-        self._mod_rows.clear()
-
-        if self._datapacks_expander:
-            for row in list(self._datapack_rows):
-                try:
-                    self._datapacks_expander.remove(row)
-                except Exception:
-                    pass
-        self._datapack_rows.clear()
-
-        if self._disabled_expander:
-            for row in list(self._disabled_rows):
-                try:
-                    self._disabled_expander.remove(row)
-                except Exception:
-                    pass
-        self._disabled_rows.clear()
+        self._clear_expander(self._mods_expander, self._mod_rows)
+        self._clear_expander(self._datapacks_expander, self._datapack_rows)
+        self._clear_expander(self._disabled_expander, self._disabled_rows)
 
         root = self._server_dir()
         if not root or not root.is_dir():
             self._world_rows.append(self._add_info_row(self._worlds_group, _("No server folder")))
-            if self._mods_expander:
-                info = self._add_info_row_to_expander(self._mods_expander, _("No server folder"))
-                self._mod_rows.append(info)
-            if self._datapacks_expander:
-                info = self._add_info_row_to_expander(self._datapacks_expander, _("No server folder"))
-                self._datapack_rows.append(info)
-            if self._disabled_expander:
-                info = self._add_info_row_to_expander(self._disabled_expander, _("No server folder"))
-                self._disabled_rows.append(info)
+            for expander, rows in (
+                (self._mods_expander, self._mod_rows),
+                (self._datapacks_expander, self._datapack_rows),
+                (self._disabled_expander, self._disabled_rows),
+            ):
+                rows.append(self._add_info_row_to_expander(expander, _("No server folder")))
             self._worlds_snapshot = tuple()
             self._disabled_snapshot = tuple()
             return
 
-        worlds = _world_dirs(root)
-        if not worlds:
-            self._world_rows.append(self._add_info_row(self._worlds_group, _("No worlds yet")))
-        else:
-            for w in worlds:
-                row = self._make_world_row(w)
-                self._worlds_group.add(row)
-                self._world_rows.append(row)
-
-        mods_dir = root / "mods"
-        mods_dir.mkdir(parents=True, exist_ok=True)
-        jars = sorted(mods_dir.glob("*.jar"), key=lambda p: p.name.lower())
-        entries = self._modpack_entries()
-        curseforge_entries = self._curseforge_entries()
-        managed_set = set(self._modpack_managed_mod_map().keys()) | self._curseforge_managed_mod_names()
-
-        if self._mods_expander:
-            for project_id, entry in sorted(
-                entries.items(),
-                key=lambda item: (str(item[1].get("title", "")).strip() or item[0]).lower(),
-            ):
-                row = self._make_modpack_row(project_id, entry)
-                self._mods_expander.add_row(row)
-                self._mod_rows.append(row)
-
-            for mod_id, entry in sorted(
-                curseforge_entries.items(),
-                key=lambda item: (str(item[1].get("title", "")).strip() or item[0]).lower(),
-            ):
-                row = self._make_curseforge_pack_row(mod_id, entry)
-                self._mods_expander.add_row(row)
-                self._mod_rows.append(row)
-
-            standalone_jars = [jar for jar in jars if jar.name.lower() not in managed_set]
-
-            for jar in standalone_jars:
-                row = self._make_mod_row(jar)
-                self._mods_expander.add_row(row)
-                self._mod_rows.append(row)
-
-            if not self._mod_rows:
-                info = self._add_info_row_to_expander(self._mods_expander, _("No mods installed"))
-                self._mod_rows.append(info)
-
-            total_mods = (
-                len(entries) + len(curseforge_entries) + len([j for j in jars if j.name.lower() not in managed_set])
-            )
-            self._mods_expander.set_subtitle(_("{} item(s)").format(total_mods) if total_mods else _("None installed"))
-
-        if self._datapacks_expander:
-            dp_state = self._read_datapack_state().get("datapacks", {})
-            dp_dir = self._datapacks_dir()
-
-            for project_id, meta in sorted(
-                dp_state.items(),
-                key=lambda item: (str(item[1].get("title", "")).strip() or item[0]).lower(),
-            ):
-                row = self._make_datapack_row(project_id, meta)
-                self._datapacks_expander.add_row(row)
-                self._datapack_rows.append(row)
-
-            tracked_filenames = {str(m.get("filename", "")).strip().lower() for m in dp_state.values()}
-            if dp_dir and dp_dir.is_dir():
-                for dp_file in sorted(dp_dir.glob("*.zip"), key=lambda p: p.name.lower()):
-                    if dp_file.name.lower() in tracked_filenames:
-                        continue
-                    row = Adw.ActionRow(title=dp_file.name)
-                    row.set_subtitle(_format_size(dp_file.stat().st_size))
-                    row.set_activatable(False)
-                    del_btn = self._icon_button(
-                        "user-trash-symbolic",
-                        _("Delete datapack file"),
-                        lambda *_p, p=dp_file: self._soft_delete_with_undo(
-                            p,
-                            _('datapack "{}"').format(p.name),
-                            on_refresh=self._rebuild_lists,
-                        ),
-                        destructive=True,
-                    )
-                    row.add_suffix(del_btn)
-                    self._datapacks_expander.add_row(row)
-                    self._datapack_rows.append(row)
-
-            if not self._datapack_rows:
-                info = self._add_info_row_to_expander(self._datapacks_expander, _("No datapacks installed"))
-                self._datapack_rows.append(info)
-
-            untracked_count = 0
-            if dp_dir and dp_dir.is_dir():
-                for dp_file in dp_dir.glob("*.zip"):
-                    if dp_file.name.lower() not in tracked_filenames:
-                        untracked_count += 1
-            real_count = len(dp_state) + untracked_count
-            self._datapacks_expander.set_subtitle(
-                _("{} item(s)").format(real_count) if real_count else _("None installed")
-            )
-
-        if self._disabled_expander and self._server_manager and self._server_info:
-            disabled = self._mod_state().read_incompatible()
-            disabled_items: list[dict[str, str]] = []
-            for key in ("modpacks", "mods", "datapacks"):
-                for item in disabled.get(key, []):
-                    payload = dict(item)
-                    payload["_kind"] = key[:-1] if key.endswith("s") else key
-                    disabled_items.append(payload)
-
-            for item in disabled_items:
-                title = str(item.get("title") or item.get("filename") or _("Unknown"))
-                kind = str(item.get("_kind") or "item").replace("modpack", "modpack")
-                filename = str(item.get("filename") or "").strip()
-                project_id = str(item.get("project_id") or "").strip()
-                reason = str(item.get("reason") or "").strip()
-                subtitle = " · ".join([x for x in (kind.title(), filename, reason) if x])
-                row = Adw.ActionRow(title=title, subtitle=subtitle)
-                row.set_activatable(False)
-                if project_id:
-                    route = {
-                        "mod": "mod",
-                        "modpack": "modpack",
-                        "datapack": "datapack",
-                    }.get(kind, "mod")
-                    open_btn = self._icon_button(
-                        "web-browser-symbolic",
-                        _("Open Modrinth page"),
-                        lambda *_p, pid=project_id, r=route: _open_uri(f"https://modrinth.com/{r}/{pid}"),
-                    )
-                    row.add_suffix(open_btn)
-                delete_btn = self._icon_button(
-                    "user-trash-symbolic",
-                    _("Delete disabled file"),
-                    lambda *_p, k=kind, pid=project_id, fn=filename: self._delete_disabled_component(k, pid, fn),
-                    destructive=True,
-                )
-                row.add_suffix(delete_btn)
-                self._disabled_expander.add_row(row)
-                self._disabled_rows.append(row)
-
-            if not self._disabled_rows:
-                info = self._add_info_row_to_expander(self._disabled_expander, _("No disabled items"))
-                self._disabled_rows.append(info)
-
-            count = len(disabled_items)
-            self._disabled_expander.set_subtitle(_("{} item(s)").format(count) if count else _("None disabled"))
+        self._list_worlds(root)
+        self._list_mods(root)
+        self._list_datapacks()
+        self._list_disabled_items()
 
         self._worlds_snapshot = self._build_worlds_snapshot()
         self._disabled_snapshot = self._build_disabled_snapshot()
+
+    @staticmethod
+    def _clear_expander(expander: Adw.ExpanderRow, rows: list[Gtk.Widget]) -> None:
+        for row in rows:
+            try:
+                expander.remove(row)
+            except Exception:
+                pass
+        rows.clear()
+
+    def _list_worlds(self, root) -> None:
+        for world in _world_dirs(root):
+            row = self._make_world_row(world)
+            self._worlds_group.add(row)
+            self._world_rows.append(row)
+        if not self._world_rows:
+            self._world_rows.append(self._add_info_row(self._worlds_group, _("No worlds yet")))
+
+    def _fill_expander(
+        self,
+        expander: Adw.ExpanderRow,
+        rows: list[Gtk.Widget],
+        new_rows: Iterable[Gtk.Widget],
+        when_empty: str,
+        summary_when_empty: str,
+    ) -> None:
+        """Show *new_rows*, and how many there are, or say that there is nothing.
+
+        Each is shown before the next is made, so a file that cannot be read does not
+        take the ones listed before it off the screen.
+        """
+        for row in new_rows:
+            expander.add_row(row)
+            rows.append(row)
+        expander.set_subtitle(_("{} item(s)").format(len(rows)) if rows else summary_when_empty)
+        if not rows:
+            rows.append(self._add_info_row_to_expander(expander, when_empty))
+
+    def _list_mods(self, root) -> None:
+        """Modpacks first, then the mods that no modpack brought along."""
+        mods_dir = root / "mods"
+        mods_dir.mkdir(parents=True, exist_ok=True)
+        from_packs = set(self._modpack_managed_mod_map()) | self._curseforge_managed_mod_names()
+        jars = sorted(mods_dir.glob("*.jar"), key=lambda p: p.name.lower())
+        rows = itertools.chain(
+            (self._make_modpack_row(pid, entry) for pid, entry in _by_title(self._modpack_entries())),
+            (self._make_curseforge_pack_row(pid, entry) for pid, entry in _by_title(self._curseforge_entries())),
+            (self._make_mod_row(jar) for jar in jars if jar.name.lower() not in from_packs),
+        )
+        self._fill_expander(
+            self._mods_expander, self._mod_rows, rows, _("No mods installed"), _("None installed")
+        )
+
+    def _list_datapacks(self) -> None:
+        """The datapacks installed from Modrinth, then the other files in the folder."""
+        tracked = self._read_datapack_state()["datapacks"]
+        tracked_files = {meta["filename"].lower() for meta in tracked.values()}
+        folder = self._datapacks_dir()
+        files = sorted(folder.glob("*.zip"), key=lambda p: p.name.lower()) if folder and folder.is_dir() else []
+        rows = itertools.chain(
+            (self._make_datapack_row(project_id, meta) for project_id, meta in _by_title(tracked)),
+            (self._make_untracked_datapack_row(path) for path in files if path.name.lower() not in tracked_files),
+        )
+        self._fill_expander(
+            self._datapacks_expander, self._datapack_rows, rows, _("No datapacks installed"), _("None installed")
+        )
+
+    def _make_untracked_datapack_row(self, path) -> Adw.ActionRow:
+        row = Adw.ActionRow(title=path.name, subtitle=_format_size(path.stat().st_size))
+        row.set_activatable(False)
+        row.add_suffix(
+            self._icon_button(
+                "user-trash-symbolic",
+                _("Delete datapack file"),
+                lambda *_args: self._soft_delete_with_undo(
+                    path, _('datapack "{}"').format(path.name), on_refresh=self._rebuild_lists
+                ),
+                destructive=True,
+            )
+        )
+        return row
+
+    def _list_disabled_items(self) -> None:
+        """What a version update moved aside because it had no release for the new version."""
+        if not self._server_manager or not self._server_info:
+            return
+        moved_aside = self._mod_state().read_incompatible()
+        rows = (
+            self._make_disabled_row(kind, item)
+            for kind, items in (
+                ("modpack", moved_aside["modpacks"]),
+                ("mod", moved_aside["mods"]),
+                ("datapack", moved_aside["datapacks"]),
+            )
+            for item in items
+        )
+        self._fill_expander(
+            self._disabled_expander, self._disabled_rows, rows, _("No disabled items"), _("None disabled")
+        )
+
+    def _make_disabled_row(self, kind: str, item: dict[str, str]) -> Adw.ActionRow:
+        filename = str(item.get("filename") or "").strip()
+        project_id = str(item.get("project_id") or "").strip()
+        reason = str(item.get("reason") or "").strip()
+        row = Adw.ActionRow(
+            title=str(item.get("title") or item.get("filename") or _("Unknown")),
+            subtitle=" · ".join([text for text in (kind.title(), filename, reason) if text]),
+        )
+        row.set_activatable(False)
+        if project_id:
+            row.add_suffix(
+                self._icon_button(
+                    "web-browser-symbolic",
+                    _("Open Modrinth page"),
+                    lambda *_args: _open_uri(f"https://modrinth.com/{kind}/{project_id}"),
+                )
+            )
+        row.add_suffix(
+            self._icon_button(
+                "user-trash-symbolic",
+                _("Delete disabled file"),
+                lambda *_args: self._delete_disabled_component(kind, project_id, filename),
+                destructive=True,
+            )
+        )
+        return row
 
     def _refresh_backups_row_subtitle(self) -> None:
         if not self._backups_row:
