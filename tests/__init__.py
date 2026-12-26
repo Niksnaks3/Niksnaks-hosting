@@ -10,9 +10,12 @@ import os
 import shutil
 import tempfile
 
-_DATA_DIR = tempfile.mkdtemp(prefix="niksnaks-hosting-tests-")
-atexit.register(shutil.rmtree, _DATA_DIR, ignore_errors=True)
-os.environ["NIKSNAKS_HOSTING_DATA_DIR"] = _DATA_DIR
+_ROOT = tempfile.mkdtemp(prefix="niksnaks-hosting-tests-")
+atexit.register(shutil.rmtree, _ROOT, ignore_errors=True)
+os.environ["NIKSNAKS_HOSTING_DATA_DIR"] = os.path.join(_ROOT, "data")
+# Whatever a test makes with tempfile goes the same way, so nothing is left behind.
+tempfile.tempdir = os.path.join(_ROOT, "tmp")
+os.mkdir(tempfile.tempdir)
 
 # Installs the _() builtin, which most modules need while they are being imported.
 import niksnaks_hosting.i18n  # noqa: E402,F401
