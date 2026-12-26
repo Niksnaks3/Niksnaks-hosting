@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from niksnaks_hosting.shared.backend import mod_installer, modrinth_client
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
-from niksnaks_hosting.shared.backend.server_manager import DAILY_BACKUP_KINDS, ServerManager
+from niksnaks_hosting.shared.backend.server_manager import DAILY_BACKUP_KINDS
 from niksnaks_hosting.shared.backend.stats import host_sample
 from niksnaks_hosting.shared.utils.constants import (
     APP_VERSION,
@@ -37,6 +37,7 @@ from niksnaks_hosting.shared.utils.constants import (
     normalize_loader,
     uses_installer,
 )
+from niksnaks_hosting.shared.utils.game_versions import is_version_after, is_version_at_least
 from niksnaks_hosting.web.auth import LoginThrottled
 
 if TYPE_CHECKING:
@@ -732,7 +733,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             # Mojang offers one release and one preview build; the preview is only on
             # offer when it is ahead of what the server has, as in the GTK dialog.
             options = [
-                o for o in manager.bedrock_versions(info) if ServerManager.is_version_after(o.version, info.mc_version)
+                o for o in manager.bedrock_versions(info) if is_version_after(o.version, info.mc_version)
             ]
             self._json(
                 {
@@ -744,7 +745,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             )
             return
         versions = manager.download_manager.fetch_game_versions_for_loader(info.loader_type)
-        newer = [v for v in versions if ServerManager.is_version_after(v, info.mc_version)]
+        newer = [v for v in versions if is_version_after(v, info.mc_version)]
         self._json({"current": info.mc_version, "loader_type": info.loader_type, "mc_versions": newer})
 
     def r_loader_versions(self, server_id: str) -> None:
@@ -761,7 +762,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         # Forge and NeoForge builds are rebuilt per Minecraft version, so "newer than what
         # is installed" means nothing for them and every build stays on offer.
         if not uses_installer(info.loader_type) and info.loader_version:
-            newer = [o for o in options if ServerManager.is_version_at_least(o.version, info.loader_version)]
+            newer = [o for o in options if is_version_at_least(o.version, info.loader_version)]
             options = newer or options
         self._json([{"version": o.version, "label": o.label} for o in options])
 

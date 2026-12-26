@@ -428,7 +428,7 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             )
 
         if self._disabled_expander and self._server_manager and self._server_info:
-            disabled = self._server_manager.get_incompatible_components(self._server_info.id)
+            disabled = self._mod_state().read_incompatible()
             disabled_items: list[dict[str, str]] = []
             for key in ("modpacks", "mods", "datapacks"):
                 for item in disabled.get(key, []):
@@ -533,7 +533,7 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         if not self._server_manager or not self._server_info or self._server_info.is_remote:
             return tuple()
         try:
-            data = self._server_manager.get_incompatible_components(self._server_info.id)
+            data = self._mod_state().read_incompatible()
         except Exception:
             return tuple()
         items: list[tuple[str, str, str]] = []

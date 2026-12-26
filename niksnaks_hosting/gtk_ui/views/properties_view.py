@@ -14,6 +14,7 @@ from niksnaks_hosting.gtk_ui.loader_version_row import (
     set_loader_versions,
     set_loader_versions_loading,
 )
+from niksnaks_hosting.shared.backend import component_updates
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.backend.download_manager import LoaderVersionOption
 from niksnaks_hosting.shared.backend.server_manager import DAILY_BACKUP_KINDS, ServerInfo, ServerManager
@@ -39,6 +40,7 @@ from niksnaks_hosting.shared.utils.constants import (
     is_bedrock,
     uses_installer,
 )
+from niksnaks_hosting.shared.utils.game_versions import is_version_after, is_version_at_least
 
 DIFFICULTY_MODES = [*DIFFICULTIES, "hardcore"]
 COMMON_JAVA_VERSIONS = [8, 11, 16, 17, 21, 25]
@@ -556,7 +558,7 @@ class PropertiesView(Gtk.Box):
                 versions = [option.version for option in self._server_manager.bedrock_versions(info)]
             else:
                 versions = self._server_manager.download_manager.fetch_game_versions()
-            has_upgrade = any(ServerManager.is_version_after(v, current) for v in versions)
+            has_upgrade = any(is_version_after(v, current) for v in versions)
 
             def done():
                 if not showing_same_server():
@@ -691,7 +693,7 @@ class PropertiesView(Gtk.Box):
             if rebuilds_versions or not installed_loader_version:
                 return list(options)
 
-            newer = [o for o in options if ServerManager.is_version_at_least(o.version, installed_loader_version)]
+            newer = [o for o in options if is_version_at_least(o.version, installed_loader_version)]
             return newer or list(options)
 
         def load_loader_versions(mc_version: str) -> None:
@@ -780,7 +782,7 @@ class PropertiesView(Gtk.Box):
 
             def loaded():
                 current_mc = self._server_info.mc_version
-                next_games = [v for v in games if ServerManager.is_version_after(v, current_mc)]
+                next_games = [v for v in games if is_version_after(v, current_mc)]
                 mc_values.clear()
                 mc_values.extend(next_games)
                 mc_row.set_model(Gtk.StringList.new(mc_values or [_("No versions found")]))
@@ -813,11 +815,10 @@ class PropertiesView(Gtk.Box):
             loading_row.add_suffix(loading_spinner)
             add_review_row(loading_row)
 
+            info = self._server_info
+
             def worker():
-                plan = self._server_manager.scan_update_compatibility(
-                    self._server_info.id,
-                    selected_mc["value"],
-                )
+                plan = component_updates.scan(info, selected_mc["value"])
 
                 def done():
                     compatibility_plan.clear()

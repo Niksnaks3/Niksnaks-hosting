@@ -3,6 +3,17 @@ from pathlib import Path
 from typing import Any
 
 from niksnaks_hosting.shared.remote.paths import is_remote
+from niksnaks_hosting.shared.utils.worlds import level_folder_name
+
+
+def configured_level_name(server_root: Path) -> str:
+    """The folder server.properties names as the world, always a plain folder name."""
+    try:
+        config = ConfigManager(server_root)
+        config.load()
+        return level_folder_name(config.get("level-name", "world"))
+    except Exception:
+        return "world"
 
 
 class ConfigManager:

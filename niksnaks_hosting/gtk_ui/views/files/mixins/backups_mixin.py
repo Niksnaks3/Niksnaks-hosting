@@ -16,6 +16,7 @@ from niksnaks_hosting.shared.backend.server_manager import (
     FULL_BACKUP_PREFIXES,
     ServerManager,
 )
+from niksnaks_hosting.shared.utils.game_versions import is_version_older
 from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR, migrate_server_dir
 
 from ..utils import _format_mtime, _format_size
@@ -250,7 +251,7 @@ class BackupsMixin:
             )
             backup_version = ServerManager.backup_game_version(zp)
             current_version = self._server_info.mc_version if self._server_info else ""
-            if backup_version and current_version and ServerManager.is_version_older(backup_version, current_version):
+            if backup_version and current_version and is_version_older(backup_version, current_version):
                 body_text += _(
                     "\n\nDowngrade warning: this backup is for Minecraft {backup_version}, "
                     "but this server is currently on Minecraft {current_version}."

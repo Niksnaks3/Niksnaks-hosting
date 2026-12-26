@@ -13,7 +13,7 @@ from tempfile import mkdtemp
 from types import SimpleNamespace
 from unittest import mock
 
-from niksnaks_hosting.shared.backend import modrinth_client
+from niksnaks_hosting.shared.backend import component_updates, modrinth_client
 from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.backend.modrinth_client import ModrinthVersion
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
@@ -111,7 +111,7 @@ class VersionUpdateTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def scan(self) -> dict:
-        return self.manager.scan_update_compatibility(self.info.id, NEW)
+        return component_updates.scan(self.info, NEW)
 
     def names(self, folder: Path) -> list[str]:
         return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
@@ -141,7 +141,7 @@ class VersionUpdateTests(unittest.TestCase):
 
     def test_compatible_items_are_updated(self):
         plan = self.scan()
-        applied, failed = self.manager.apply_compatible_component_updates(self.info.id, NEW, plan)
+        applied, failed = component_updates.update_compatible(self.info, NEW, plan)
 
         self.assertEqual((applied, failed), (4, 0))
         self.assertEqual(
@@ -169,7 +169,7 @@ class VersionUpdateTests(unittest.TestCase):
         record.unlink()
         record.mkdir()
 
-        applied, failed = self.manager.apply_compatible_component_updates(self.info.id, NEW, plan)
+        applied, failed = component_updates.update_compatible(self.info, NEW, plan)
 
         self.assertEqual((applied, failed), (3, 1))
 
@@ -182,14 +182,14 @@ class VersionUpdateTests(unittest.TestCase):
             dest.write_text("new")
 
         with mock.patch.object(modrinth_client, "download_to", download_to):
-            self.assertEqual(self.manager.apply_compatible_component_updates(self.info.id, NEW, plan), (3, 1))
+            self.assertEqual(component_updates.update_compatible(self.info, NEW, plan), (3, 1))
         self.assertIn("good-old.jar", self.names(self.mods))
         self.assertEqual(ModState(self.root).read_mods()["mods"]["GOOD"]["filename"], "good-old.jar")
 
     def test_incompatible_items_are_moved_aside_and_can_be_deleted(self):
         (self.root / "mods_incompatible").mkdir()
         (self.root / "mods_incompatible" / "Stuck.jar").write_text("from an earlier update")
-        record = self.manager.isolate_incompatible_components(self.info.id, NEW, self.scan())
+        record = component_updates.move_incompatible_aside(self.info, self.scan())
 
         self.assertEqual(
             {kind: [e["filename"] for e in entries] for kind, entries in record.items()},
@@ -202,19 +202,19 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertNotIn("STUCK", state.read_mods()["mods"])
         self.assertEqual(list(state.read_modpacks()["installed_projects"]), ["PACK"])
         self.assertEqual(list(state.read_datapacks()["datapacks"]), ["DP"])
-        self.assertEqual(self.manager.get_incompatible_components(self.info.id), record)
+        self.assertEqual(ModState(self.root).read_incompatible(), record)
 
         delete = self.manager.delete_incompatible_component
         self.assertEqual(delete(self.info.id, "mod", project_id="STUCK"), (True, "Deleted 1 disabled file(s)."))
         self.assertEqual(delete(self.info.id, "mod", project_id="STUCK"), (False, "Disabled item not found"))
         self.assertEqual(delete(self.info.id, "nonsense"), (False, "Unknown disabled item type"))
         self.assertEqual(self.names(self.root / "mods_incompatible"), ["Stuck.jar", "bad-pack.jar"])
-        self.assertEqual(self.manager.get_incompatible_components(self.info.id)["mods"], [])
+        self.assertEqual(ModState(self.root).read_incompatible()["mods"], [])
 
     def test_a_second_update_adds_to_what_was_moved_aside(self):
-        self.manager.isolate_incompatible_components(self.info.id, NEW, self.scan())
+        component_updates.move_incompatible_aside(self.info, self.scan())
         ModState(self.root).record_mod("STUCK", "Stuck", "v1", "own.jar", "1")
-        self.manager.isolate_incompatible_components(self.info.id, NEW, self.scan())
+        component_updates.move_incompatible_aside(self.info, self.scan())
 
         kept = json.loads((self.root / ".niksnaks-hosting-incompatible-components.json").read_text())
         self.assertEqual([entry["filename"] for entry in kept["mods"]], ["Stuck.jar", "own.jar"])
