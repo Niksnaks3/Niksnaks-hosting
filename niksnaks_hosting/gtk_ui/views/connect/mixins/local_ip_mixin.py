@@ -11,10 +11,6 @@ from gi.repository import Adw, Gdk, Gtk
 
 from niksnaks_hosting.shared.utils.constants import DEFAULT_SERVER_PORT, is_bedrock
 
-PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
-
-from ..utils import *
-
 
 class LocalIpMixin:
     def _make_local_network_group(self) -> Adw.PreferencesGroup:
@@ -71,7 +67,7 @@ class LocalIpMixin:
         manager = getattr(self, "_server_manager", None)
         if not server_info or not manager:
             return None
-        port = manager.playit_manager._read_server_port(str(server_info.server_dir))
+        port = manager.playit_manager.read_server_port(str(server_info.server_dir))
         if is_bedrock(server_info.edition):
             return port
         return port if port != DEFAULT_SERVER_PORT else None

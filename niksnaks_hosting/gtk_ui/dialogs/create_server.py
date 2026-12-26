@@ -22,6 +22,7 @@ from niksnaks_hosting.gtk_ui.loader_version_row import (
     set_loader_versions,
     set_loader_versions_loading,
 )
+from niksnaks_hosting.shared.backend.backups import peek_backup_edition
 from niksnaks_hosting.shared.backend.bedrock_manager import BedrockVersionOption
 from niksnaks_hosting.shared.backend.download_manager import LoaderVersionOption
 from niksnaks_hosting.shared.backend.server_manager import ServerManager
@@ -1241,7 +1242,7 @@ class CreateServerDialog(Adw.Dialog):
     def _on_backup_selected(self, *_args):
         chosen = self._selected_backup()
         if chosen:
-            self._backup_edition = ServerManager.peek_backup_edition(chosen[0])
+            self._backup_edition = peek_backup_edition(chosen[0])
         self._apply_edition_visibility()
         self._apply_backup_host_rule()
         self._validate()
@@ -1968,6 +1969,7 @@ class CreateServerDialog(Adw.Dialog):
 
     def _install_optimising_mods(self, server_dir: Path, mc_version: str, loader_type: str, host=None) -> None:
         from niksnaks_hosting.shared.backend import modrinth_client
+        from niksnaks_hosting.shared.backend.mod_installer import ModState
 
         loader_type = normalize_loader(loader_type)
         optimisation_mods = OPTIMISATION_MODS_BY_LOADER[loader_type]
@@ -2001,33 +2003,11 @@ class CreateServerDialog(Adw.Dialog):
                 else:
                     modrinth_client.download_to(version.download_url, mods_dir / version.filename)
                 installed.add(version.filename.lower())
-                self._record_optimisation_mod_install(server_dir, version, title)
+                ModState(mods_dir.parent).record_mod(
+                    version.project_id, title, version.version_id, version.filename, version.version_number
+                )
             except Exception:
                 continue
-
-    def _record_optimisation_mod_install(self, server_dir: Path, version, title: str) -> None:
-        import json
-
-        from niksnaks_hosting.shared.remote.paths import is_remote
-
-        root = server_dir if is_remote(server_dir) else Path(server_dir)
-        state_path = root / ".niksnaks-hosting-mod-installs.json"
-        try:
-            if state_path.exists():
-                state = json.loads(state_path.read_text(encoding="utf-8"))
-            else:
-                state = {}
-            mods = state.setdefault("mods", {})
-            mods[version.project_id] = {
-                "title": title,
-                "version_id": version.version_id,
-                "version_number": version.version_number,
-                "filename": version.filename,
-            }
-            state_path.parent.mkdir(parents=True, exist_ok=True)
-            state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
-        except Exception:
-            pass
 
     def _find_supported_optimisation_version(self, modrinth_client, project_id: str, mc_version: str, loader_type: str):
         versions = modrinth_client.get_project_versions(project_id)

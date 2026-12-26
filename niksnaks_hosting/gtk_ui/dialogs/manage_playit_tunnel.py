@@ -30,7 +30,6 @@ class ManagePlayitTunnelDialog(Adw.Dialog):
             except (ValueError, IndexError):
                 pass
 
-        self._tunnel_name = tunnel_name
         self._local_port = local_port
 
         self._toolbar_view = Adw.ToolbarView()

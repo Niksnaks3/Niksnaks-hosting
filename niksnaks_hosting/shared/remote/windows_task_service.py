@@ -272,7 +272,10 @@ class WindowsTaskService:
         deadline = time.monotonic() + START_TIMEOUT
         saw_launcher = False
         while time.monotonic() < deadline:
-            wrapper, java, _name = self._read_pids()
+            try:
+                wrapper, java, _name = self._read_pids()
+            except Exception:
+                wrapper = java = 0
             if java:
                 return
             saw_launcher = saw_launcher or bool(wrapper)
@@ -306,16 +309,22 @@ class WindowsTaskService:
         if asked:
             deadline = time.monotonic() + STOP_GRACE_SECONDS
             while time.monotonic() < deadline:
-                if not self.state().active:
-                    self._end_task()
-                    return
+                try:
+                    if not self.state().active:
+                        self._end_task()
+                        return
+                except Exception:
+                    pass
                 time.sleep(2.0)
 
         self.kill()
 
     def kill(self) -> None:
         self._end_task()
-        wrapper, java, _name = self._read_pids()
+        try:
+            wrapper, java, _name = self._read_pids()
+        except Exception:
+            wrapper = java = 0
         for pid in (java, wrapper):
             if pid:
                 try:
@@ -499,7 +508,7 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
         """What the launcher wrote down: the wrapper, the JVM, and what the JVM is called."""
         try:
             raw = self.host.path(self.pid_path).read_text(errors="replace")
-        except Exception:
+        except FileNotFoundError:
             return (0, 0, "")
         parts = raw.split()
         wrapper = as_int(parts[0]) if parts else 0

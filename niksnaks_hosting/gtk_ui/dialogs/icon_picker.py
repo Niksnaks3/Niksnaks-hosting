@@ -25,14 +25,8 @@ class IconPickerDialog(Adw.Dialog):
 
     def __init__(self, server_id: str):
         super().__init__()
-        self._server_id = server_id
         self._scratch = TEMP_DIR / f"icon-{server_id}"
         self._source_path = None
-        self._pixbuf = None
-
-        self._crop_x = 0.0
-        self._crop_y = 0.0
-        self._crop_size = 1.0
 
         self.set_title(_("Change Server Icon"))
         self.set_content_width(450)

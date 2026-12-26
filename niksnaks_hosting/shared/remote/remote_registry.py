@@ -51,11 +51,6 @@ def host_data_dir(host: SshHost) -> str:
     return folder
 
 
-def forget_host_data_dir(host_id: str) -> None:
-    with _lock:
-        _data_dirs.pop(host_id, None)
-
-
 def publish_server(host: SshHost, record: dict[str, Any]) -> bool:
     """Put *record* in the host's servers.json, replacing any entry with the same id.
 

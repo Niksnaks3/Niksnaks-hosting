@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shlex
 import threading
 import time
 from dataclasses import dataclass
@@ -250,9 +249,6 @@ class SshConnection:
             out.decode("utf-8", errors="replace"),
             err.decode("utf-8", errors="replace"),
         )
-
-    def run_args(self, args: list[str], timeout: float = COMMAND_TIMEOUT) -> CommandResult:
-        return self.run(shlex.join(args), timeout=timeout)
 
     def open_stream(self, command: str) -> Any:
         """Start a command and hand back its channel, for output that arrives over time."""

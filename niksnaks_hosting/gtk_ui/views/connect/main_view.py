@@ -11,10 +11,7 @@ from niksnaks_hosting.gtk_ui.background import read_then_show
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
 from niksnaks_hosting.shared.utils.constants import is_bedrock
 
-PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
-
 from .mixins import LocalIpMixin, PlayersMixin, PlayitMixin
-from .utils import *
 
 
 class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
@@ -33,7 +30,6 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         self._voicechat_in_progress = False
         self._local_ip_rows: list[Adw.ActionRow] = []
         self._local_ip_value = _("Not available")
-        self._whitelist_status_rows: list[Adw.ActionRow] = []
         self._whitelist_toggle_rows: list[Adw.SwitchRow] = []
         self._suppress_whitelist_toggle = False
         self._whitelist_groups: list[Adw.PreferencesGroup] = []

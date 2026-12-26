@@ -1,11 +1,8 @@
 """What the app knows about the mods in a server folder, and how they get there.
 
-The server folder carries four small JSON files next to ``mods/`` that remember
+The server folder carries a few small JSON files next to ``mods/`` that remember
 where each jar came from -- which Modrinth project and version, which modpack put it
-there, and which other mod asked for it as a dependency. The Files tab and the web
-panel both read and write them through here, so a mod installed from one shows up
-with its name and version in the other, and neither leaves a dependency behind that
-nothing needs any more.
+there, and which other mod asked for it as a dependency.
 
 Every path goes through the server directory it is given (a Path here, a RemotePath
 for a server on another machine), never through open(), so it all works over SFTP.
@@ -27,6 +24,12 @@ MOD_STATE_FILE = ".niksnaks-hosting-mod-installs.json"
 MODPACK_STATE_FILE = ".niksnaks-hosting-modpacks.json"
 DATAPACK_STATE_FILE = ".niksnaks-hosting-datapack-installs.json"
 DEPENDENCY_STATE_FILE = ".niksnaks-hosting-mod-dependencies.json"
+CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
+INCOMPATIBLE_STATE_FILE = ".niksnaks-hosting-incompatible-components.json"
+COMPONENT_KINDS = ("mods", "modpacks", "datapacks")
+
+
+_CURSEFORGE_TEXTS = ("title", "file_id", "file_name", "mc_version", "loader", "loader_version", "website_url")
 
 
 def _read_json(path: Any) -> dict:
@@ -71,8 +74,6 @@ def _jar_names(names: Any) -> list[str]:
 
 
 class ModState:
-    """The four bookkeeping files of one server folder."""
-
     def __init__(self, root: Any):
         self.root = root
 
@@ -196,6 +197,36 @@ class ModState:
                 if label not in names:
                     names.append(label)
         return managed
+
+    def read_curseforge_packs(self) -> dict[str, dict[str, Any]]:
+        packs = _read_json(self._file(CURSEFORGE_STATE_FILE)).get("installed_packs")
+        cleaned: dict[str, dict[str, Any]] = {}
+        for mod_id, item in packs.items() if isinstance(packs, dict) else []:
+            key = str(mod_id).strip()
+            if key and isinstance(item, dict):
+                entry = {name: str(item.get(name, "")).strip() for name in _CURSEFORGE_TEXTS}
+                cleaned[key] = {**entry, "mods": _jar_names(item.get("mods"))}
+        return cleaned
+
+    def record_curseforge_pack(self, mod_id: str, entry: dict[str, Any]) -> bool:
+        packs = {**self.read_curseforge_packs(), str(mod_id): entry}
+        return _write_json(self._file(CURSEFORGE_STATE_FILE), {"installed_packs": packs})
+
+    def forget_curseforge_pack(self, mod_id: str) -> bool:
+        packs = self.read_curseforge_packs()
+        packs.pop(str(mod_id), None)
+        return _write_json(self._file(CURSEFORGE_STATE_FILE), {"installed_packs": packs})
+
+    def read_incompatible(self) -> dict[str, list[dict[str, str]]]:
+        data = _read_json(self._file(INCOMPATIBLE_STATE_FILE))
+        kinds = {kind: data.get(kind) for kind in COMPONENT_KINDS}
+        return {
+            kind: [entry for entry in entries if isinstance(entry, dict)] if isinstance(entries, list) else []
+            for kind, entries in kinds.items()
+        }
+
+    def write_incompatible(self, records: dict[str, list[dict[str, str]]]) -> bool:
+        return _write_json(self._file(INCOMPATIBLE_STATE_FILE), records)
 
     # -- dependencies ------------------------------------------------------------------
 
@@ -450,7 +481,7 @@ def configure_known_mod(manager: Any, info: Any, slug: str = "", title: str = ""
         str(project_id or "").strip().lower(),
     }
     playit = manager.playit_manager
-    server_dir = str(info.server_dir)
+    server_dir = info.server_dir
     if "geyser" in identifiers:
         playit.configure_geyser_mod(server_dir)
     elif "floodgate" in identifiers:

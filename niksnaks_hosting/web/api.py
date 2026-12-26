@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from niksnaks_hosting.shared.backend import mod_installer, modrinth_client
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
-from niksnaks_hosting.shared.backend.server_manager import DAILY_BACKUP_KINDS, ServerManager
+from niksnaks_hosting.shared.backend.server_manager import DAILY_BACKUP_KINDS
 from niksnaks_hosting.shared.backend.stats import host_sample
 from niksnaks_hosting.shared.utils.constants import (
     APP_VERSION,
@@ -37,6 +37,7 @@ from niksnaks_hosting.shared.utils.constants import (
     normalize_loader,
     uses_installer,
 )
+from niksnaks_hosting.shared.utils.game_versions import is_version_after, is_version_at_least
 from niksnaks_hosting.web.auth import LoginThrottled
 
 if TYPE_CHECKING:
@@ -76,6 +77,16 @@ class Job:
         self.fraction = 0.0
         self.message = ""
         self.finished_at = 0.0
+
+    def report(self, fraction: float, detail: str) -> None:
+        self.fraction, self.message = float(fraction), str(detail)
+
+    def finish(self, ok: bool, message: str) -> None:
+        self.message = message
+        if ok:
+            self.fraction = 1.0
+        self.finished_at = time.time()
+        self.state = "done" if ok else "failed"
 
     def to_dict(self) -> dict:
         return {"id": self.id, "state": self.state, "fraction": self.fraction, "message": self.message}
@@ -286,6 +297,22 @@ class PanelHandler(BaseHTTPRequestHandler):
         if process and process.is_active:
             manager.end_mod_operation(info.id)
             raise HttpError(409, running_message)
+
+    def _start_job(self, info, kind: str, work: Callable[[Callable[[float, str], None]], tuple[bool, str]]) -> None:
+        manager = self.panel.manager
+        job = self.panel.new_job()
+
+        def worker() -> None:
+            try:
+                ok, message = work(job.report)
+            except Exception as exc:
+                ok, message = False, str(exc)
+            finally:
+                manager.end_mod_operation(info.id)
+            job.finish(ok, message)
+
+        threading.Thread(target=worker, daemon=True, name=f"web-{kind}-{job.id[:8]}").start()
+        self._json({"job_id": job.id}, 202)
 
     # -- routes ----------------------------------------------------------------------------
 
@@ -527,38 +554,25 @@ class PanelHandler(BaseHTTPRequestHandler):
         # The app's own Install button refuses a running server too: a jar swapped
         # under a running game is only picked up, or half picked up, at the next start.
         self._claim(info, "Stop the server before installing mods")
-        job = self.panel.new_job()
         manager = self.panel.manager
 
-        def worker() -> None:
-            try:
-                raw = modrinth_client.get_version(version_id)
-                version = modrinth_client._version_to_model(raw) if raw else None
-                if not version or version.project_id != project_id:
-                    raise RuntimeError("That version does not exist on Modrinth")
-                project = modrinth_client.get_project(project_id) or {}
-                title = str(project.get("title") or version.title or project_id)
-                loader = normalize_loader(info.loader_type)
-                missing, required = mod_installer.plan_dependencies(info.server_dir, version, info.mc_version, loader)
-                if not manager.preferences.auto_resolve_mod_dependencies:
-                    missing = []
+        def install(progress) -> tuple[bool, str]:
+            version = modrinth_client.get_version_model(version_id)
+            if not version or version.project_id != project_id:
+                return False, "That version does not exist on Modrinth"
+            project = modrinth_client.get_project(project_id) or {}
+            title = str(project.get("title") or version.title or project_id)
+            loader = normalize_loader(info.loader_type)
+            missing, required = mod_installer.plan_dependencies(info.server_dir, version, info.mc_version, loader)
+            if not manager.preferences.auto_resolve_mod_dependencies:
+                missing = []
+            mod_installer.download_mod(info.server_dir, project_id, title, version, missing, required, progress)
+            mod_installer.configure_known_mod(
+                manager, info, slug=str(project.get("slug", "")), title=title, project_id=project_id
+            )
+            return True, version.filename
 
-                def progress(fraction: float, detail: str) -> None:
-                    job.fraction, job.message = fraction, detail
-
-                mod_installer.download_mod(info.server_dir, project_id, title, version, missing, required, progress)
-                mod_installer.configure_known_mod(
-                    manager, info, slug=str(project.get("slug", "")), title=title, project_id=project_id
-                )
-                job.state, job.fraction, job.message = "done", 1.0, version.filename
-            except Exception as exc:
-                job.state, job.message = "failed", str(exc)
-            finally:
-                job.finished_at = time.time()
-                manager.end_mod_operation(info.id)
-
-        threading.Thread(target=worker, daemon=True, name=f"web-install-{job.id[:8]}").start()
-        self._json({"job_id": job.id}, 202)
+        self._start_job(info, "install", install)
 
     # -- settings: the picture, the MOTD and the version updater ---------------------------
 
@@ -670,26 +684,9 @@ class PanelHandler(BaseHTTPRequestHandler):
             raise HttpError(409, "Backups are only made of servers on this computer")
         manager = self.panel.manager
         self._claim(info, "Stop the server before backing it up")
-        job = self.panel.new_job()
-
-        def progress(fraction: float, detail: str) -> None:
-            job.fraction, job.message = float(fraction), str(detail)
-
-        def worker() -> None:
-            try:
-                ok, message = manager.create_backup(info.id, kind, progress_callback=progress)
-                job.state = "done" if ok else "failed"
-                job.message = message
-                if ok:
-                    job.fraction = 1.0
-            except Exception as exc:
-                job.state, job.message = "failed", str(exc)
-            finally:
-                job.finished_at = time.time()
-                manager.end_mod_operation(info.id)
-
-        threading.Thread(target=worker, daemon=True, name=f"web-backup-{job.id[:8]}").start()
-        self._json({"job_id": job.id}, 202)
+        self._start_job(
+            info, "backup", lambda progress: manager.create_backup(info.id, kind, progress_callback=progress)
+        )
 
     def r_icon(self, server_id: str) -> None:
         info = self._server_for(self._require_user(), server_id)
@@ -733,7 +730,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             # Mojang offers one release and one preview build; the preview is only on
             # offer when it is ahead of what the server has, as in the GTK dialog.
             options = [
-                o for o in manager.bedrock_versions(info) if ServerManager.is_version_after(o.version, info.mc_version)
+                o for o in manager.bedrock_versions(info) if is_version_after(o.version, info.mc_version)
             ]
             self._json(
                 {
@@ -745,7 +742,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             )
             return
         versions = manager.download_manager.fetch_game_versions_for_loader(info.loader_type)
-        newer = [v for v in versions if ServerManager.is_version_after(v, info.mc_version)]
+        newer = [v for v in versions if is_version_after(v, info.mc_version)]
         self._json({"current": info.mc_version, "loader_type": info.loader_type, "mc_versions": newer})
 
     def r_loader_versions(self, server_id: str) -> None:
@@ -762,7 +759,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         # Forge and NeoForge builds are rebuilt per Minecraft version, so "newer than what
         # is installed" means nothing for them and every build stays on offer.
         if not uses_installer(info.loader_type) and info.loader_version:
-            newer = [o for o in options if ServerManager.is_version_at_least(o.version, info.loader_version)]
+            newer = [o for o in options if is_version_at_least(o.version, info.loader_version)]
             options = newer or options
         self._json([{"version": o.version, "label": o.label} for o in options])
 
@@ -793,35 +790,19 @@ class PanelHandler(BaseHTTPRequestHandler):
             if not bedrock_option:
                 raise HttpError(409, f"Bedrock {mc_version} is not on offer from Mojang any more")
         self._claim(info, "Stop the server before updating it")
-        job = self.panel.new_job()
 
-        def progress(fraction: float, detail: str) -> None:
-            job.fraction, job.message = float(fraction), str(detail)
+        def update(progress) -> tuple[bool, str]:
+            if bedrock_option:
+                return manager.update_bedrock_server(info.id, bedrock_option, progress_callback=progress)
+            return manager.update_server_runtime(
+                info.id,
+                mc_version,
+                loader_version or None,
+                progress_callback=progress,
+                loader_type=info.loader_type,
+            )
 
-        def worker() -> None:
-            try:
-                if bedrock_option:
-                    ok, message = manager.update_bedrock_server(info.id, bedrock_option, progress_callback=progress)
-                else:
-                    ok, message = manager.update_server_runtime(
-                        info.id,
-                        mc_version,
-                        loader_version or None,
-                        progress_callback=progress,
-                        loader_type=info.loader_type,
-                    )
-                job.state = "done" if ok else "failed"
-                job.message = message
-                if ok:
-                    job.fraction = 1.0
-            except Exception as exc:
-                job.state, job.message = "failed", str(exc)
-            finally:
-                job.finished_at = time.time()
-                manager.end_mod_operation(info.id)
-
-        threading.Thread(target=worker, daemon=True, name=f"web-update-{job.id[:8]}").start()
-        self._json({"job_id": job.id}, 202)
+        self._start_job(info, "update", update)
 
     def r_job(self, job_id: str) -> None:
         self._require_user()

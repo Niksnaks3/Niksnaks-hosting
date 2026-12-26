@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 import threading
-from pathlib import Path
 from typing import Any
 
 import gi
@@ -13,76 +11,18 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name
+from niksnaks_hosting.shared.backend.mod_installer import ModState
+from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name, normalize_loader
 
-from ..utils import *
-
-CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
+from ..utils import _format_compact_count, _format_size, _open_uri
 
 PAGE_SIZE = 20
 
 
 class CurseForgeMixin:
     # ------------------------------------------------------------ installed packs
-    # CurseForge ids are plain numbers and its files have no Modrinth counterpart, so
-    # these packs are tracked in their own file rather than in the Modrinth state that
-    # the version-compatibility checks read.
-
-    def _curseforge_state_path(self) -> Path | None:
-        root = self._server_dir()
-        if not root:
-            return None
-        return root / CURSEFORGE_STATE_FILE
-
-    def _read_curseforge_state(self) -> dict[str, Any]:
-        path = self._curseforge_state_path()
-        if not path or not path.exists():
-            return {"installed_packs": {}}
-        try:
-            with open(path, encoding="utf-8") as f:
-                raw = json.load(f)
-            packs = raw.get("installed_packs") if isinstance(raw, dict) else None
-            return {"installed_packs": packs if isinstance(packs, dict) else {}}
-        except Exception:
-            return {"installed_packs": {}}
-
-    def _write_curseforge_state(self, state: dict[str, Any]) -> None:
-        path = self._curseforge_state_path()
-        if not path:
-            return
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(state, f, indent=2)
-        except OSError:
-            pass
-
     def _curseforge_entries(self) -> dict[str, dict[str, Any]]:
-        packs = self._read_curseforge_state().get("installed_packs", {})
-        out: dict[str, dict[str, Any]] = {}
-        for mod_id, value in packs.items():
-            key = str(mod_id).strip()
-            if not key or not isinstance(value, dict):
-                continue
-            raw_mods = value.get("mods")
-            mods = sorted(
-                {
-                    str(Path(str(m)).name).strip().lower()
-                    for m in (raw_mods if isinstance(raw_mods, list) else [])
-                    if str(m).strip().lower().endswith(".jar")
-                }
-            )
-            out[key] = {
-                "title": str(value.get("title", "")).strip(),
-                "file_id": str(value.get("file_id", "")).strip(),
-                "file_name": str(value.get("file_name", "")).strip(),
-                "mc_version": str(value.get("mc_version", "")).strip(),
-                "loader": str(value.get("loader", "")).strip(),
-                "loader_version": str(value.get("loader_version", "")).strip(),
-                "website_url": str(value.get("website_url", "")).strip(),
-                "mods": mods,
-            }
-        return out
+        return self._mod_state().read_curseforge_packs()
 
     def _is_curseforge_pack_installed(self, mod_id: str | int) -> bool:
         return str(mod_id).strip() in self._curseforge_entries()
@@ -94,10 +34,8 @@ class CurseForgeMixin:
             names.update(entry.get("mods", []))
         return names
 
-    def _record_curseforge_install(self, hit, pack_file, result) -> None:
-        state = self._read_curseforge_state()
-        packs = state.setdefault("installed_packs", {})
-        packs[str(hit.mod_id)] = {
+    def _record_curseforge_install(self, root, hit, pack_file, result) -> None:
+        entry = {
             "title": hit.name,
             "file_id": str(pack_file.file_id),
             "file_name": pack_file.display_name or pack_file.file_name,
@@ -107,7 +45,7 @@ class CurseForgeMixin:
             "website_url": hit.website_url,
             "mods": sorted(result.managed_mod_files),
         }
-        self._write_curseforge_state(state)
+        ModState(root).record_curseforge_pack(hit.mod_id, entry)
 
     def _make_curseforge_pack_row(self, mod_id: str, entry: dict[str, Any]) -> Adw.ActionRow:
         title = entry.get("title") or mod_id
@@ -189,9 +127,7 @@ class CurseForgeMixin:
                 removed += 1
             self._remove_mod_from_mod_states(mod_name)
 
-        state = self._read_curseforge_state()
-        state.get("installed_packs", {}).pop(str(mod_id), None)
-        self._write_curseforge_state(state)
+        self._mod_state().forget_curseforge_pack(mod_id)
 
         self._rebuild_lists()
         # The pack's config and scripts stay behind; only its mods are ours to remove.
@@ -230,7 +166,6 @@ class CurseForgeMixin:
         self._curseforge_nav.push(search_page)
 
         outer_page = Adw.NavigationPage(title=title, child=self._curseforge_nav)
-        self._curseforge_page = outer_page
         if self._push_fullscreen_page_cb:
             if self._curseforge_header:
                 self._curseforge_header.set_show_end_title_buttons(True)
@@ -341,7 +276,6 @@ class CurseForgeMixin:
         filter_popover.set_child(popover_content)
 
         results = Gtk.ListBox()
-        self._curseforge_results_list = results
         results.set_selection_mode(Gtk.SelectionMode.NONE)
         results.add_css_class("mod-results-list")
         results.set_vexpand(True)
@@ -900,7 +834,8 @@ class CurseForgeMixin:
             self._alert(_("No server selected"), _("Select a server before installing a modpack."))
             return
 
-        mc_version = self._server_info.mc_version
+        info = self._server_info
+        mc_version = info.mc_version
         loader = self._curseforge_loader()
 
         def confirm(chosen):
@@ -937,7 +872,7 @@ class CurseForgeMixin:
 
             def on_response(_dialog, response):
                 if response == "install":
-                    self._run_curseforge_install(hit, chosen, set_btn)
+                    self._run_curseforge_install(info, hit, chosen, set_btn)
                 else:
                     set_btn(_("Install"), True)
 
@@ -946,10 +881,10 @@ class CurseForgeMixin:
 
         def gate(chosen):
             """A pack for another loader never installs onto this server unasked."""
-            if not chosen or loader == self._server_loader():
+            if not chosen or loader == normalize_loader(info.loader_type):
                 confirm(chosen)
                 return
-            self._confirm_loader_switch(hit, chosen, set_btn, loader, lambda: confirm(chosen))
+            self._confirm_loader_switch(info, hit, chosen, set_btn, loader, lambda: confirm(chosen))
 
         if pack_file is not None:
             set_btn(_("Installing…"), False)
@@ -967,15 +902,15 @@ class CurseForgeMixin:
 
         threading.Thread(target=resolve, daemon=True).start()
 
-    def _confirm_loader_switch(self, hit, pack_file, set_btn, target_loader: str, then_install) -> None:
+    def _confirm_loader_switch(self, info, hit, pack_file, set_btn, target_loader: str, then_install) -> None:
         """Ask before converting the server, because the pack alone cannot make it run.
 
         Nothing is installed until the user says yes: a pack from a loader tab lands on a
         server built for another loader only by explicit choice.
         """
-        current_name = get_loader_display_name(self._server_loader())
+        current_name = get_loader_display_name(info.loader_type)
         target_name = get_loader_display_name(target_loader)
-        mc_version = self._server_info.mc_version if self._server_info else ""
+        mc_version = info.mc_version
 
         dialog = Adw.AlertDialog()
         dialog.set_heading(_("Switch this server to {}?").format(target_name))
@@ -995,23 +930,23 @@ class CurseForgeMixin:
 
         def on_response(_dialog, response):
             if response == "switch":
-                self._run_loader_switch(hit, set_btn, target_loader, then_install)
+                self._run_loader_switch(info, hit, set_btn, target_loader, then_install)
             else:
                 set_btn(_("Install"), True)
 
         dialog.connect("response", on_response)
         dialog.present(self.get_root())
 
-    def _run_loader_switch(self, hit, set_btn, target_loader: str, then_install) -> None:
+    def _run_loader_switch(self, info, hit, set_btn, target_loader: str, then_install) -> None:
         """Convert the server to *target_loader*, then hand back to the pack install."""
-        op_token = self._begin_mod_operation()
+        op_token = self._begin_mod_operation(info)
         if not op_token:
             self._alert(_("No server selected"), _("Select a server before installing a modpack."))
             set_btn(_("Install"), True)
             return
 
-        server_id = self._server_info.id
-        mc_version = self._server_info.mc_version
+        server_id = info.id
+        mc_version = info.mc_version
         target_name = get_loader_display_name(target_loader)
         progress = self._show_install_progress(target_name, _("Switching loader..."))
 
@@ -1044,28 +979,23 @@ class CurseForgeMixin:
 
         threading.Thread(target=thread_fn, daemon=True).start()
 
-    def _run_curseforge_install(self, hit, pack_file, set_btn) -> None:
+    def _run_curseforge_install(self, info, hit, pack_file, set_btn) -> None:
         from niksnaks_hosting.shared.backend import curseforge_client
 
-        op_token = self._begin_mod_operation()
+        op_token = self._begin_mod_operation(info)
         if not op_token:
             self._alert(_("No server selected"), _("Select a server before installing a modpack."))
             set_btn(_("Install"), True)
             return
 
-        root = self._server_dir()
-        if not root:
-            self._end_mod_operation(op_token)
-            set_btn(_("Install"), True)
-            return
-
+        root = info.server_dir
         set_btn(_("Installing…"), False)
         progress = self._show_install_progress(hit.name, _("Downloading modpack..."))
 
         def on_done(result):
             progress.finish()
             set_btn(_("Installed"), False)
-            self._record_curseforge_install(hit, pack_file, result)
+            self._record_curseforge_install(root, hit, pack_file, result)
             self._end_mod_operation(op_token)
             self._rebuild_lists()
 
@@ -1085,7 +1015,7 @@ class CurseForgeMixin:
                 )
                 return
 
-            server_loader_version = str(self._server_info.loader_version or "") if self._server_info else ""
+            server_loader_version = str(info.loader_version or "")
             if (
                 result.pack_loader_version
                 and server_loader_version
@@ -1093,7 +1023,7 @@ class CurseForgeMixin:
             ):
                 self._toast(
                     _("This pack targets {} {}; the server runs {}").format(
-                        get_loader_display_name(result.pack_loader or self._server_loader()),
+                        get_loader_display_name(result.pack_loader or info.loader_type),
                         result.pack_loader_version,
                         server_loader_version,
                     ),

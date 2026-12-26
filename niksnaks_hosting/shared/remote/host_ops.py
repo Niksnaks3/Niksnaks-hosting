@@ -64,10 +64,6 @@ class HostOps(ABC):
         """A POSIX path in the spelling this host's own command line expects."""
         return str(path)
 
-    def to_posix(self, path: Any) -> str:
-        """A path in this host's spelling, as the POSIX path SFTP and RemotePath use."""
-        return str(path)
-
     # ------------------------------------------------------------------- transfer
     @abstractmethod
     def download_command(self, host: SshHost, url: str, dest: str, user_agent: str = "") -> str:
@@ -266,12 +262,6 @@ class WindowsOps(HostOps):
         if re.match(r"^/[A-Za-z]:", text):
             text = text[1:]
         return text.replace("/", "\\")
-
-    def to_posix(self, path: Any) -> str:
-        text = str(path).replace("\\", "/")
-        if re.match(r"^[A-Za-z]:", text):
-            text = "/" + text
-        return text
 
     # ------------------------------------------------------------------- commands
     def run(

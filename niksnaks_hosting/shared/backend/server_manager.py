@@ -1,11 +1,7 @@
-import contextlib
 import json
-import os
 import re
 import shutil
-import sys
 import threading
-import time
 import uuid
 import zipfile
 from collections.abc import Callable
@@ -13,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from niksnaks_hosting.shared.backend import backups, component_updates, world_files
 from niksnaks_hosting.shared.backend.bedrock_manager import (
     BEDROCK_PRESERVED_FILES,
     BedrockManager,
@@ -28,17 +25,14 @@ from niksnaks_hosting.shared.backend.server_process import ServerProcess, runnin
 from niksnaks_hosting.shared.backend.stats import ServerStats
 from niksnaks_hosting.shared.core.events import EventEmitter
 from niksnaks_hosting.shared.utils.constants import (
-    BEDROCK_BINARY_NAMES,
     BEDROCK_DEFAULT_PORT,
     BEDROCK_SERVER_BINARY,
-    BEDROCK_WORLDS_DIR,
     CONFIG_FILE,
     DEFAULT_RAM_MB,
     DEFAULT_SERVER_PORT,
     EDITION_BEDROCK,
     EDITION_JAVA,
     LOADER_FABRIC,
-    LOADER_FORGE,
     LOADER_NEOFORGE,
     MAX_SERVER_PORT,
     MIN_SERVER_PORT,
@@ -59,10 +53,8 @@ from niksnaks_hosting.shared.utils.deletion import (
     delete_registered,
     extended_path,
     register_pending_deletion,
-    robust_rmtree,
     unregister_pending_deletion,
 )
-from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR
 from niksnaks_hosting.shared.utils.storage import (
     free_bytes,
     human_size,
@@ -70,172 +62,17 @@ from niksnaks_hosting.shared.utils.storage import (
     replace_file,
     scratch_dir,
 )
-from niksnaks_hosting.shared.utils.worlds import level_folder_name, pick_world_dir
 
 # Where servers go on a remote host: under the login user's home, so no privileges
 # beyond the account itself are ever needed.
 REMOTE_SERVERS_DIR = "niksnaks-hosting/servers"
 
-BACKUP_DIR_NAMES = (BACKUPS_DIR, LEGACY_BACKUPS_DIR)
-WORLD_BACKUP_PREFIXES = ("niksnaks-hosting-backup-", "hosty-backup-")
-AUTO_BACKUP_PREFIXES = ("niksnaks-hosting-auto-backup-", "hosty-auto-backup-")
-FULL_BACKUP_PREFIXES = ("niksnaks-hosting-full-backup-", "hosty-full-backup-")
-FULL_BACKUP_NAME_RE = r"^(?:niksnaks-hosting|hosty)-full-backup-(.+)-\d{8}-\d{6}(?:-\d+)?\.zip$"
-BACKUP_KINDS = (WORLD_BACKUP_PREFIXES, AUTO_BACKUP_PREFIXES, FULL_BACKUP_PREFIXES)
-BACKUP_MAX_AGE_DAYS = 30
-# Kept whatever their age: after a month without backups, the age rule alone would
-# leave only the newest one, and nothing to go back to if that one is bad.
-BACKUPS_KEPT_PER_KIND = 3
-
 UPDATE_WORK_PREFIX = ".niksnaks-hosting-update-"
 LOADER_SCRIPT_FILES = ("run.bat", "run.sh", "user_jvm_args.txt")
-
-# Bedrock ships worlds as .mcworld; our own exports and backups are plain .zip.
-WORLD_ARCHIVE_SUFFIXES = (".mcworld", ".zip")
-
-HOST_UNPACK_PREFIX = ".niksnaks-hosting-unpack-"
-HOST_IMPORT_PREFIX = ".niksnaks-hosting-import-"
-HOST_STAGING_PREFIXES = (HOST_UNPACK_PREFIX, HOST_IMPORT_PREFIX)
-# A whole server's backup can take a slow host well past the usual ten minutes to unpack.
-HOST_UNPACK_TIMEOUT = 3600.0
 
 # What stop_all allows a server when there is no longer a main loop to wait on. The
 # unhurried path is shutdown_all_gracefully, which uses the process default instead.
 EMERGENCY_STOP_SECONDS = 10.0
-
-def _restore_exec_bits(archive: zipfile.ZipFile, destination: Path) -> None:
-    """Re-apply execute permissions, which zipfile.extractall drops.
-
-    A Bedrock server restored from a backup is unlaunchable without this.
-    """
-    if sys.platform == "win32":
-        return
-    for entry in archive.infolist():
-        if entry.is_dir() or not (entry.external_attr >> 16) & 0o111:
-            continue
-        target = destination / entry.filename
-        try:
-            target.chmod(target.stat().st_mode | 0o111)
-        except OSError:
-            continue
-
-def _safe_extract_zip(
-    archive: Path,
-    destination: Path,
-    on_progress: Callable[[int, int, str], None] | None = None,
-) -> None:
-    """Extract *archive* into *destination*, refusing entries that escape it.
-
-    With *on_progress* the members come out one at a time so the caller can report
-    (done, total, name); extractall is faster but says nothing while it works, and a
-    world of a few gigabytes takes long enough that silence reads as a hang.
-    """
-    destination.mkdir(parents=True, exist_ok=True)
-    root = destination.resolve()
-    with zipfile.ZipFile(archive, "r") as zf:
-        entries = zf.infolist()
-        for entry in entries:
-            if not (root / entry.filename).resolve().is_relative_to(root):
-                raise ValueError(_("Archive contains invalid paths."))
-
-        if on_progress is None:
-            zf.extractall(root)
-        else:
-            total = len(entries)
-            for done, entry in enumerate(entries, start=1):
-                zf.extract(entry, root)
-                on_progress(done, total, entry.filename)
-
-        _restore_exec_bits(zf, root)
-
-def _copy_tree_with_progress(
-    source: Path,
-    destination: Path,
-    on_file: Callable[[str], None] | None = None,
-) -> None:
-    """Copy a file or a whole directory, announcing each file as it lands.
-
-    shutil.copytree does the same job without the per-file callback, which is what
-    makes a restore look frozen for the minute or two it runs. Descending a level at a
-    time keeps every destination built from its own parent, because a staging path that
-    mixes separators is not something relative_to can be trusted to take apart.
-    """
-    if not source.is_dir():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
-        if on_file:
-            on_file(source.name)
-        return
-
-    destination.mkdir(parents=True, exist_ok=True)
-    for item in source.iterdir():
-        _copy_tree_with_progress(item, destination / item.name, on_file=on_file)
-
-def _count_files(root: Path) -> int:
-    """Files under *root*, for turning a copy loop into a fraction."""
-    return sum(len(files) for _parent, _subdirs, files in os.walk(root))
-
-
-def _remove_world_folders(info: "ServerInfo", *folders: Path) -> None:
-    """Delete the world folders that a reset, an import or a restore replaces.
-
-    Only the folders named here are touched. Raises OSError if one cannot be removed
-    completely, because the new world is copied in on top and the rest of the old one
-    would be mixed into it.
-    """
-    for folder in folders:
-        if not (folder.exists() or folder.is_symlink()):
-            continue
-        if info.is_remote:
-            info.host.ops.remove_tree(info.host, str(folder))
-            gone = not folder.exists()
-        else:
-            gone = robust_rmtree(folder)
-        if not gone:
-            raise OSError(_("Could not delete {}. Close any program that is using it and try again.").format(folder))
-
-
-def _remove_on_host_quietly(host, path) -> None:
-    """Clean up after an import or restore. A failure here must not hide how that went."""
-    with contextlib.suppress(Exception):
-        host.ops.remove_tree(host, str(path))
-
-
-def _sweep_host_leftovers(info: "ServerInfo") -> None:
-    """Delete what an earlier import or restore left in the server folder when it was cut off."""
-    host = info.host
-    for item in info.server_dir.iterdir():
-        if item.name.startswith(HOST_STAGING_PREFIXES):
-            host.ops.remove_tree(host, str(item))
-
-
-def _unpack_on_host(info: "ServerInfo", archive):
-    """Unpack a zip that is on the server's host into a new folder inside the server."""
-    host = info.host
-    staging = info.server_dir / f"{HOST_UNPACK_PREFIX}{uuid.uuid4().hex}"
-    staging.mkdir(parents=True)
-    try:
-        result = host.ops.extract_archive(host, str(archive), str(staging), timeout=HOST_UNPACK_TIMEOUT)
-        if not result.ok:
-            raise OSError(
-                _("Could not unpack {} on {}: {}").format(
-                    archive.name, host.name, result.output or _("exit status {}").format(result.exit_status)
-                )
-            )
-    except BaseException:
-        _remove_on_host_quietly(host, staging)
-        raise
-    return staging
-
-
-def _paths_overlap(a: Path, b: Path) -> bool:
-    """Whether one of two folders on this computer is, or is inside, the other."""
-    if not (isinstance(a, Path) and isinstance(b, Path)):
-        # A folder on a host and one chosen here cannot be the same folder.
-        return False
-    a, b = a.resolve(), b.resolve()
-    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
-
 
 class RuntimeSwapError(Exception):
     """A new server runtime could not be moved into place. undone says whether the old one is back."""
@@ -332,23 +169,6 @@ def valid_daily_time(value: str) -> str:
         return ""
     return f"{hour:02d}:{minute:02d}"
 
-
-@dataclass(frozen=True)
-class FullBackupOption:
-    """A full backup on disk that a new server can be built from."""
-
-    path: Path
-    server_id: str
-    server_name: str
-    edition: str
-    mc_version: str
-    created_at: datetime
-
-    @property
-    def label(self) -> str:
-        stamp = self.created_at.strftime("%Y-%m-%d %H:%M")
-        version = self.mc_version or _("unknown version")
-        return f"{self.server_name} · {version} · {stamp}"
 
 class ServerInfo:
     def __init__(self, data: dict):
@@ -467,27 +287,9 @@ def _adopt_fields(existing: ServerInfo, fresh: ServerInfo) -> None:
     a record nothing else updates. The id is never copied -- it is what makes these two
     the same server.
     """
-    for field in (
-        "name",
-        "mc_version",
-        "edition",
-        "loader_type",
-        "loader_version",
-        "ram_mb",
-        "java_version",
-        "jvm_args",
-        "icon_path",
-        "created_at",
-        "path",
-        "autostart",
-        "host_id",
-        "remote_id",
-        "mirrored",
-        "daily_restart",
-        "daily_backup",
-        "daily_time",
-    ):
-        setattr(existing, field, getattr(fresh, field))
+    for field in fresh.to_dict():
+        if field != "id":
+            setattr(existing, field, getattr(fresh, field))
 
 
 def _host_record(info: ServerInfo) -> dict:
@@ -550,7 +352,6 @@ class ServerManager(EventEmitter):
         # with a console reader running against a process nothing points at any more.
         self._process_lock = threading.RLock()
         self._save_lock = threading.RLock()
-        self._backup_name_lock = threading.Lock()
         self._start_lock = threading.Lock()
         self._closing = False
         self.java_manager = JavaManager()
@@ -942,6 +743,20 @@ class ServerManager(EventEmitter):
                 proc.ram_mb = ram_mb
             self.emit_on_main_thread("server-changed", server_id)
 
+    def set_java_version(self, server_id: str, java_version: int) -> None:
+        info = self._servers.get(server_id)
+        if info:
+            info.java_version = java_version
+            self._save()
+            self.emit_on_main_thread("server-changed", server_id)
+
+    def set_jvm_args(self, server_id: str, jvm_args: str) -> None:
+        info = self._servers.get(server_id)
+        if info:
+            info.jvm_args = jvm_args
+            self._save()
+            self.emit_on_main_thread("server-changed", server_id)
+
     def set_server_schedule(self, server_id: str, restart: bool, backup: str, at: str) -> tuple[bool, str]:
         info = self._servers.get(server_id)
         if not info:
@@ -976,8 +791,8 @@ class ServerManager(EventEmitter):
         was_running = bool(process and process.is_running)
         if backup == "off":
             if was_running:
-                self.restart_server(server_id)
-                return True, _("Restarted")
+                ok, message = self._restart_and_wait(server_id)
+                return ok, message or _("Restarted")
             return True, ""
 
         # A web panel job can have claimed the server since the check above.
@@ -1084,13 +899,13 @@ class ServerManager(EventEmitter):
             existing_process.loader_type = target_loader
 
         progress(0.90, _("Checking installed content compatibility"))
-        plan = compatibility_plan or self.scan_update_compatibility(server_id, mc_version, target_loader)
+        plan = compatibility_plan or component_updates.scan(info, mc_version, target_loader)
 
         progress(0.93, _("Updating compatible mods and datapacks"))
-        applied, failed = self.apply_compatible_component_updates(server_id, mc_version, plan, target_loader)
+        applied, failed = component_updates.update_compatible(info, mc_version, plan, target_loader)
 
         progress(0.97, _("Moving incompatible files aside"))
-        disabled = self.isolate_incompatible_components(server_id, mc_version, plan)
+        disabled = component_updates.move_incompatible_aside(info, plan)
 
         self.emit_on_main_thread("server-changed", server_id)
         progress(1.0, _("Server runtime updated"))
@@ -1471,636 +1286,16 @@ class ServerManager(EventEmitter):
         where = info.host.name if info.is_remote else _("this computer")
         return True, _("Installed Bedrock server {} for {}.").format(option.version, where)
 
-    def _json_file(self, path: Path) -> dict:
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
-
-    def _write_json_file(self, path: Path, data: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-
-    def _server_datapacks_dir(self, root: Path) -> Path:
-        world_name = self._configured_level_name(root)
-        return root / world_name / "datapacks"
-
-    def _unique_disabled_path(self, dest_dir: Path, filename: str) -> Path:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        candidate = dest_dir / Path(filename).name
-        if not candidate.exists():
-            return candidate
-        stem = candidate.stem
-        suffix = candidate.suffix
-        idx = 2
-        while True:
-            alt = dest_dir / f"{stem}-{idx}{suffix}"
-            if not alt.exists():
-                return alt
-            idx += 1
-
-    def _move_if_present(self, source_dir: Path, filename: str, dest_dir: Path) -> Path | None:
-        name = Path(str(filename or "")).name
-        if not name:
-            return None
-        source = source_dir / name
-        if not source.exists():
-            for item in source_dir.glob("*"):
-                if item.name.casefold() == name.casefold():
-                    source = item
-                    break
-        if not source.exists() or not source.is_file():
-            return None
-        dest = self._unique_disabled_path(dest_dir, source.name)
-        shutil.move(str(source), str(dest))
-        return dest
-
-    @staticmethod
-    def version_sort_key(value: str) -> tuple:
-        text = str(value or "").strip().lower()
-        parts: list[object] = []
-        for token in re.findall(r"\d+|[a-z]+", text):
-            if token.isdigit():
-                parts.append((0, int(token)))
-            else:
-                label_weight = {
-                    "snapshot": -4,
-                    "pre": -3,
-                    "rc": -2,
-                    "alpha": -5,
-                    "beta": -4,
-                }.get(token, -1)
-                parts.append((1, label_weight, token))
-        return tuple(parts)
-
-    @classmethod
-    def is_version_at_least(cls, candidate: str, current: str) -> bool:
-        return cls.version_sort_key(candidate) >= cls.version_sort_key(current)
-
-    @classmethod
-    def is_version_after(cls, candidate: str, current: str) -> bool:
-        return cls.version_sort_key(candidate) > cls.version_sort_key(current)
-
-    def _tracked_mod_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-mod-installs.json")
-        return data.get("mods") if isinstance(data.get("mods"), dict) else {}
-
-    def _tracked_modpack_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-modpacks.json")
-        return data.get("installed_projects") if isinstance(data.get("installed_projects"), dict) else {}
-
-    def _tracked_datapack_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-datapack-installs.json")
-        return data.get("datapacks") if isinstance(data.get("datapacks"), dict) else {}
-
-    def _tracked_mod_dependency_state(self, root: Path) -> dict[str, list[str]]:
-        data = self._json_file(root / ".niksnaks-hosting-mod-dependencies.json")
-        req = data.get("required_by") if isinstance(data.get("required_by"), dict) else {}
-        cleaned: dict[str, list[str]] = {}
-        for dep_name, parents in req.items():
-            dep_key = Path(str(dep_name or "")).name.casefold()
-            if not dep_key or not isinstance(parents, list):
-                continue
-            parent_keys = sorted(
-                {Path(str(parent or "")).name.casefold() for parent in parents if Path(str(parent or "")).name}
-            )
-            if parent_keys:
-                cleaned[dep_key] = parent_keys
-        return cleaned
-
-    def _write_mod_dependency_state(self, root: Path, required_by: dict[str, list[str]]) -> None:
-        cleaned = {
-            Path(str(dep)).name.casefold(): sorted(
-                {Path(str(parent)).name.casefold() for parent in parents if Path(str(parent)).name}
-            )
-            for dep, parents in required_by.items()
-            if Path(str(dep)).name and parents
-        }
-        cleaned = {dep: parents for dep, parents in cleaned.items() if parents}
-        self._write_json_file(root / ".niksnaks-hosting-mod-dependencies.json", {"required_by": cleaned})
-
-    def _replace_mod_dependency_parent(
-        self,
-        root: Path,
-        old_parent_filename: str,
-        new_parent_filename: str,
-        dep_versions: list,
-    ) -> tuple[set[str], set[str]]:
-        old_parent = Path(str(old_parent_filename or "")).name.casefold()
-        new_parent = Path(str(new_parent_filename or "")).name.casefold()
-        state = self._tracked_mod_dependency_state(root)
-        old_dep_names = {dep_name for dep_name, parents in state.items() if old_parent and old_parent in parents}
-
-        for dep_name, parents in list(state.items()):
-            filtered = [parent for parent in parents if parent != old_parent]
-            if filtered:
-                state[dep_name] = filtered
-            else:
-                state.pop(dep_name, None)
-
-        new_dep_names: set[str] = set()
-        if new_parent:
-            for dep in dep_versions:
-                dep_name = Path(str(getattr(dep, "filename", "") or "")).name.casefold()
-                if not dep_name or dep_name == new_parent:
-                    continue
-                new_dep_names.add(dep_name)
-                parents = set(state.get(dep_name, []))
-                parents.add(new_parent)
-                state[dep_name] = sorted(parents)
-
-        self._write_mod_dependency_state(root, state)
-        return old_dep_names, new_dep_names
-
-    def _remove_orphaned_dependency_files(self, root: Path, dependency_names: set[str]) -> None:
-        if not dependency_names:
-            return
-        mods_dir = root / "mods"
-        if not mods_dir.is_dir():
-            return
-        state = self._tracked_mod_dependency_state(root)
-        for dep_name in dependency_names:
-            if state.get(dep_name):
-                continue
-            dep_file = self._find_file_case_insensitive(mods_dir, dep_name)
-            if dep_file:
-                try:
-                    dep_file.unlink(missing_ok=True)
-                except Exception:
-                    pass
-
-    def _version_entry(self, project_id: str, meta: dict, version) -> dict[str, str]:
-        return {
-            "title": str((meta or {}).get("title") or project_id),
-            "project_id": str(project_id),
-            "current_filename": str((meta or {}).get("filename", "")),
-            "filename": str(getattr(version, "filename", "") or ""),
-            "version_id": str(getattr(version, "version_id", "") or ""),
-            "version_number": str(getattr(version, "version_number", "") or ""),
-            "download_url": str(getattr(version, "download_url", "") or ""),
-        }
-
-    def _incompatible_entry(
-        self, project_id: str, meta: dict, target_mc_version: str, kind_label: str
-    ) -> dict[str, str]:
-        return {
-            "title": str((meta or {}).get("title") or project_id),
-            "filename": str((meta or {}).get("filename", "")),
-            "project_id": str(project_id),
-            "reason": _("No Modrinth {} release for Minecraft {}").format(kind_label, target_mc_version),
-        }
-
-    def scan_update_compatibility(self, server_id: str, target_mc_version: str, loader_type: str | None = None) -> dict:
-        info = self._servers.get(server_id)
-        if not info:
-            empty = {"mods": [], "modpacks": [], "datapacks": []}
-            return {"compatible": empty.copy(), "incompatible": empty.copy(), "unknown": empty.copy()}
-
-        from niksnaks_hosting.shared.backend import modrinth_client
-
-        root = info.server_dir
-        loader = normalize_loader(loader_type) if loader_type else info.loader_type
-        plan = {
-            "compatible": {"mods": [], "modpacks": [], "datapacks": []},
-            "incompatible": {"mods": [], "modpacks": [], "datapacks": []},
-            "unknown": {"mods": [], "modpacks": [], "datapacks": []},
-        }
-
-        def best_version(project_id: str, kind: str):
-            try:
-                versions = modrinth_client.get_project_versions(project_id)
-            except Exception:
-                return None
-            if not versions:
-                return None
-            if kind == "datapacks":
-                candidates = [v for v in versions if not (v.loaders or [])]
-            elif kind == "modpacks":
-                loader_candidates = [v for v in versions if loader in [x.lower() for x in (v.loaders or [])]]
-                candidates = loader_candidates or versions
-            else:
-                candidates = [v for v in versions if loader in [x.lower() for x in (v.loaders or [])]]
-            exact = [v for v in candidates if target_mc_version in (v.game_versions or [])]
-            return exact[0] if exact else False
-
-        for project_id, meta in self._tracked_modpack_state(root).items():
-            if not isinstance(meta, dict):
-                continue
-            version = best_version(str(project_id), "modpacks")
-            if version is False:
-                entry = self._incompatible_entry(str(project_id), meta, target_mc_version, "modpack")
-                entry["filename"] = ", ".join([str(Path(str(f)).name) for f in (meta.get("mods") or [])])
-                plan["incompatible"]["modpacks"].append(entry)
-            elif version is None:
-                plan["unknown"]["modpacks"].append(
-                    self._incompatible_entry(str(project_id), meta, target_mc_version, "modpack")
-                )
-            else:
-                entry = self._version_entry(str(project_id), meta, version)
-                entry["previous_mods"] = json.dumps([str(Path(str(f)).name) for f in (meta.get("mods") or [])])
-                plan["compatible"]["modpacks"].append(entry)
-
-        for project_id, meta in self._tracked_mod_state(root).items():
-            if not isinstance(meta, dict):
-                continue
-            version = best_version(str(project_id), "mods")
-            if version is False:
-                plan["incompatible"]["mods"].append(
-                    self._incompatible_entry(str(project_id), meta, target_mc_version, "mod")
-                )
-            elif version is None:
-                plan["unknown"]["mods"].append(
-                    self._incompatible_entry(str(project_id), meta, target_mc_version, "mod")
-                )
-            else:
-                plan["compatible"]["mods"].append(self._version_entry(str(project_id), meta, version))
-
-        for project_id, meta in self._tracked_datapack_state(root).items():
-            if not isinstance(meta, dict):
-                continue
-            version = best_version(str(project_id), "datapacks")
-            if version is False:
-                plan["incompatible"]["datapacks"].append(
-                    self._incompatible_entry(str(project_id), meta, target_mc_version, "datapack")
-                )
-            elif version is None:
-                plan["unknown"]["datapacks"].append(
-                    self._incompatible_entry(str(project_id), meta, target_mc_version, "datapack")
-                )
-            else:
-                plan["compatible"]["datapacks"].append(self._version_entry(str(project_id), meta, version))
-
-        return plan
-
-    def _find_file_case_insensitive(self, directory: Path, filename: str) -> Path | None:
-        name = Path(str(filename or "")).name
-        if not name:
-            return None
-        direct = directory / name
-        if direct.exists():
-            return direct
-        if not directory.is_dir():
-            return None
-        for item in directory.iterdir():
-            if item.name.casefold() == name.casefold():
-                return item
-        return None
-
-    def _remove_filename_from_tracked_mods(self, root: Path, filename: str) -> None:
-        name = Path(str(filename or "")).name.casefold()
-        if not name:
-            return
-
-        mods = self._tracked_mod_state(root)
-        kept_mods = {
-            pid: meta
-            for pid, meta in mods.items()
-            if Path(str((meta or {}).get("filename", ""))).name.casefold() != name
-        }
-        if kept_mods != mods:
-            self._write_json_file(root / ".niksnaks-hosting-mod-installs.json", {"mods": kept_mods})
-
-        packs = self._tracked_modpack_state(root)
-        changed = False
-        for meta in packs.values():
-            if not isinstance(meta, dict):
-                continue
-            old_mods = meta.get("mods") or []
-            new_mods = [m for m in old_mods if Path(str(m)).name.casefold() != name]
-            if new_mods != old_mods:
-                meta["mods"] = new_mods
-                changed = True
-        if changed:
-            self._write_json_file(root / ".niksnaks-hosting-modpacks.json", {"installed_projects": packs})
-
-    def apply_compatible_component_updates(
-        self, server_id: str, target_mc_version: str, plan: dict | None = None, loader_type: str | None = None
-    ) -> tuple[int, int]:
-
-        info = self._servers.get(server_id)
-        if not info:
-            return 0, 0
-
-        from niksnaks_hosting.shared.backend import modrinth_client
-
-        dep_loader = normalize_loader(loader_type) if loader_type else info.loader_type
-
-        root = info.server_dir
-        mods_dir = root / "mods"
-        mods_dir.mkdir(parents=True, exist_ok=True)
-        dp_dir = self._server_datapacks_dir(root)
-        dp_dir.mkdir(parents=True, exist_ok=True)
-        plan = plan or self.scan_update_compatibility(server_id, target_mc_version)
-        compatible = plan.get("compatible") if isinstance(plan.get("compatible"), dict) else {}
-        applied = 0
-        failed = 0
-
-        pack_state = self._tracked_modpack_state(root)
-        for entry in compatible.get("modpacks", []) or []:
-            try:
-                project_id = str(entry.get("project_id", "")).strip()
-                version_id = str(entry.get("version_id", "")).strip()
-                if not project_id or not version_id:
-                    continue
-                previous_mods = set()
-                try:
-                    previous_mods = {
-                        Path(str(m)).name.casefold()
-                        for m in json.loads(str(entry.get("previous_mods") or "[]"))
-                        if str(m).strip().lower().endswith(".jar")
-                    }
-                except Exception:
-                    previous_mods = {
-                        Path(str(m)).name.casefold()
-                        for m in ((pack_state.get(project_id) or {}).get("mods") or [])
-                        if str(m).strip().lower().endswith(".jar")
-                    }
-                result = modrinth_client.install_modpack(version_id, root)
-                new_mods = {
-                    Path(str(m)).name.casefold()
-                    for m in (result.managed_mod_files or [])
-                    if str(m).strip().lower().endswith(".jar")
-                }
-                for removed in previous_mods - new_mods:
-                    old = self._find_file_case_insensitive(mods_dir, removed)
-                    if old:
-                        old.unlink(missing_ok=True)
-                    self._remove_filename_from_tracked_mods(root, removed)
-                pack_state[project_id] = {
-                    "version_id": version_id,
-                    "version_number": str(entry.get("version_number", "")),
-                    "title": str(entry.get("title", "")),
-                    "mods": sorted(new_mods),
-                }
-                self._write_json_file(root / ".niksnaks-hosting-modpacks.json", {"installed_projects": pack_state})
-                applied += 1
-            except Exception:
-                failed += 1
-
-        managed_mods = set()
-        for pack in self._tracked_modpack_state(root).values():
-            if isinstance(pack, dict):
-                managed_mods.update(Path(str(m)).name.casefold() for m in (pack.get("mods") or []))
-
-        mod_state = self._tracked_mod_state(root)
-        for entry in compatible.get("mods", []) or []:
-            try:
-                project_id = str(entry.get("project_id", "")).strip()
-                version_id = str(entry.get("version_id", "")).strip()
-                filename = Path(str(entry.get("filename", ""))).name
-                download_url = str(entry.get("download_url", "")).strip()
-                if not project_id or not version_id or not filename or not download_url:
-                    continue
-
-                deps = modrinth_client.resolve_required_dependencies(version_id, target_mc_version, dep_loader)
-                for dep in deps:
-                    dep_name = Path(str(dep.filename)).name
-                    if dep_name.casefold() in managed_mods or dep_name.casefold() == filename.casefold():
-                        continue
-                    modrinth_client.download_to(dep.download_url, mods_dir / dep_name)
-                    dep_project_id = str(getattr(dep, "project_id", "") or "").strip()
-                    if dep_project_id:
-                        mod_state[dep_project_id] = {
-                            "title": str(
-                                getattr(dep, "title", "") or getattr(dep, "name", "") or dep_project_id
-                            ).strip(),
-                            "version_id": str(getattr(dep, "version_id", "") or "").strip(),
-                            "version_number": str(getattr(dep, "version_number", "") or "").strip(),
-                            "filename": dep_name,
-                        }
-
-                modrinth_client.download_to(download_url, mods_dir / filename)
-                old_filename = str(entry.get("current_filename", "")).strip()
-                old_dep_names, new_dep_names = self._replace_mod_dependency_parent(
-                    root,
-                    old_filename,
-                    filename,
-                    [dep for dep in deps if Path(str(dep.filename)).name.casefold() not in managed_mods],
-                )
-                if old_filename and Path(old_filename).name.casefold() != filename.casefold():
-                    old = self._find_file_case_insensitive(mods_dir, old_filename)
-                    if old:
-                        old.unlink(missing_ok=True)
-                    self._remove_filename_from_tracked_mods(root, old_filename)
-                self._remove_orphaned_dependency_files(root, old_dep_names - new_dep_names)
-                mod_state[project_id] = {
-                    "title": str(entry.get("title", "")),
-                    "version_id": version_id,
-                    "version_number": str(entry.get("version_number", "")),
-                    "filename": filename,
-                }
-                self._write_json_file(root / ".niksnaks-hosting-mod-installs.json", {"mods": mod_state})
-                applied += 1
-            except Exception:
-                failed += 1
-
-        dp_state = self._tracked_datapack_state(root)
-        for entry in compatible.get("datapacks", []) or []:
-            try:
-                project_id = str(entry.get("project_id", "")).strip()
-                version_id = str(entry.get("version_id", "")).strip()
-                filename = Path(str(entry.get("filename", ""))).name
-                download_url = str(entry.get("download_url", "")).strip()
-                if not project_id or not version_id or not filename or not download_url:
-                    continue
-                modrinth_client.download_to(download_url, dp_dir / filename)
-                old_filename = str(entry.get("current_filename", "")).strip()
-                if old_filename and Path(old_filename).name.casefold() != filename.casefold():
-                    old = self._find_file_case_insensitive(dp_dir, old_filename)
-                    if old:
-                        old.unlink(missing_ok=True)
-                dp_state[project_id] = {
-                    "title": str(entry.get("title", "")),
-                    "version_id": version_id,
-                    "version_number": str(entry.get("version_number", "")),
-                    "filename": filename,
-                }
-                self._write_json_file(root / ".niksnaks-hosting-datapack-installs.json", {"datapacks": dp_state})
-                applied += 1
-            except Exception:
-                failed += 1
-
-        return applied, failed
-
-    def isolate_incompatible_components(
-        self,
-        server_id: str,
-        target_mc_version: str,
-        plan: dict | None = None,
-    ) -> dict[str, list[dict[str, str]]]:
-
-        info = self._servers.get(server_id)
-        if not info:
-            return {"mods": [], "modpacks": [], "datapacks": []}
-
-        root = info.server_dir
-        mods_dir = root / "mods"
-        datapacks_dir = self._server_datapacks_dir(root)
-        disabled_mods = root / "mods_incompatible"
-        disabled_datapacks = root / "datapacks_incompatible"
-        plan = plan or self.scan_update_compatibility(server_id, target_mc_version)
-        incompatible = plan.get("incompatible") if isinstance(plan.get("incompatible"), dict) else {}
-        record: dict[str, list[dict[str, str]]] = {"mods": [], "modpacks": [], "datapacks": []}
-
-        mod_state_path = root / ".niksnaks-hosting-mod-installs.json"
-        mods = self._tracked_mod_state(root)
-        kept_mods = dict(mods)
-        for entry in incompatible.get("mods", []) or []:
-            project_id = str(entry.get("project_id", "")).strip()
-            meta = mods.get(project_id)
-            if not isinstance(meta, dict):
-                continue
-            moved = self._move_if_present(mods_dir, str(meta.get("filename", "")), disabled_mods)
-            if moved:
-                kept_mods.pop(project_id, None)
-                new_entry = dict(entry)
-                new_entry["filename"] = moved.name
-                record["mods"].append(new_entry)
-        if kept_mods != mods:
-            self._write_json_file(mod_state_path, {"mods": kept_mods})
-
-        pack_state_path = root / ".niksnaks-hosting-modpacks.json"
-        packs = self._tracked_modpack_state(root)
-        kept_packs = dict(packs)
-        for entry in incompatible.get("modpacks", []) or []:
-            project_id = str(entry.get("project_id", "")).strip()
-            meta = packs.get(project_id)
-            if not isinstance(meta, dict):
-                continue
-            moved_any = False
-            for filename in meta.get("mods") or []:
-                moved = self._move_if_present(mods_dir, str(filename), disabled_mods)
-                moved_any = bool(moved) or moved_any
-            if moved_any:
-                kept_packs.pop(project_id, None)
-                record["modpacks"].append(dict(entry))
-        if kept_packs != packs:
-            self._write_json_file(pack_state_path, {"installed_projects": kept_packs})
-
-        dp_state_path = root / ".niksnaks-hosting-datapack-installs.json"
-        datapacks = self._tracked_datapack_state(root)
-        kept_datapacks = dict(datapacks)
-        for entry in incompatible.get("datapacks", []) or []:
-            project_id = str(entry.get("project_id", "")).strip()
-            meta = datapacks.get(project_id)
-            if not isinstance(meta, dict):
-                continue
-            moved = self._move_if_present(datapacks_dir, str(meta.get("filename", "")), disabled_datapacks)
-            if moved:
-                kept_datapacks.pop(project_id, None)
-                new_entry = dict(entry)
-                new_entry["filename"] = moved.name
-                record["datapacks"].append(new_entry)
-        if kept_datapacks != datapacks:
-            self._write_json_file(dp_state_path, {"datapacks": kept_datapacks})
-
-        if any(record.values()):
-            previous = self.get_incompatible_components(server_id)
-            merged = {key: [*previous.get(key, []), *record.get(key, [])] for key in ("mods", "modpacks", "datapacks")}
-            self._write_json_file(root / ".niksnaks-hosting-incompatible-components.json", merged)
-        return record
-
-    def get_incompatible_components(self, server_id: str) -> dict[str, list[dict[str, str]]]:
-        info = self._servers.get(server_id)
-        if not info:
-            return {"mods": [], "modpacks": [], "datapacks": []}
-        data = self._json_file(info.server_dir / ".niksnaks-hosting-incompatible-components.json")
-        out: dict[str, list[dict[str, str]]] = {}
-        for key in ("mods", "modpacks", "datapacks"):
-            values = data.get(key) if isinstance(data.get(key), list) else []
-            out[key] = [v for v in values if isinstance(v, dict)]
-        return out
-
     def delete_incompatible_component(
-        self,
-        server_id: str,
-        kind: str,
-        project_id: str = "",
-        filename: str = "",
+        self, server_id: str, kind: str, project_id: str = "", filename: str = ""
     ) -> tuple[bool, str]:
-
         info = self._servers.get(server_id)
         if not info:
             return False, _("Server not found")
-
-        key = str(kind or "").strip().lower()
-        aliases = {
-            "mod": "mods",
-            "mods": "mods",
-            "modpack": "modpacks",
-            "modpacks": "modpacks",
-            "datapack": "datapacks",
-            "datapacks": "datapacks",
-        }
-        key = aliases.get(key, key)
-        if key not in {"mods", "modpacks", "datapacks"}:
-            return False, _("Unknown disabled item type")
-
-        root = info.server_dir
-        disabled_dir = root / ("datapacks_incompatible" if key == "datapacks" else "mods_incompatible")
-        data_path = root / ".niksnaks-hosting-incompatible-components.json"
-        data = self.get_incompatible_components(server_id)
-        records = data.get(key, [])
-        project_id = str(project_id or "").strip()
-        filename = str(filename or "").strip()
-
-        removed_records: list[dict[str, str]] = []
-        kept: list[dict[str, str]] = []
-        for record in records:
-            rec_project = str(record.get("project_id") or "").strip()
-            rec_filename = str(record.get("filename") or "").strip()
-            project_matches = bool(project_id) and rec_project == project_id
-            filename_matches = bool(filename) and rec_filename == filename
-            if project_matches or filename_matches:
-                removed_records.append(record)
-            else:
-                kept.append(record)
-
-        if not removed_records:
-            return False, _("Disabled item not found")
-
-        deleted_files = 0
-        for record in removed_records:
-            names = [filename] if filename else []
-            rec_filename = str(record.get("filename") or "").strip()
-            if rec_filename:
-                names.extend([part.strip() for part in rec_filename.split(",") if part.strip()])
-            for name in {Path(n).name for n in names if n}:
-                target = self._find_file_case_insensitive(disabled_dir, name)
-                if target and target.exists():
-                    target.unlink(missing_ok=True)
-                    deleted_files += 1
-
-        data[key] = kept
-        self._write_json_file(data_path, data)
-        self.emit_on_main_thread("server-changed", server_id)
-        if deleted_files:
-            return True, _("Deleted {} disabled file(s).").format(deleted_files)
-        return True, _("Removed disabled item record.")
-
-    @staticmethod
-    def backup_game_version(zip_path: Path) -> str:
-        name = Path(zip_path).name
-        match = re.match(FULL_BACKUP_NAME_RE, name)
-        return match.group(1) if match else ""
-
-    @staticmethod
-    def is_version_older(candidate: str, current: str) -> bool:
-        def parse(value: str) -> tuple[int, ...] | None:
-            parts = re.findall(r"\d+", str(value or ""))
-            if not parts:
-                return None
-            return tuple(int(p) for p in parts[:4])
-
-        a = parse(candidate)
-        b = parse(current)
-        if not a or not b:
-            return False
-        max_len = max(len(a), len(b))
-        return a + (0,) * (max_len - len(a)) < b + (0,) * (max_len - len(b))
+        ok, message = component_updates.delete_moved_aside(info.server_dir, kind, project_id, filename)
+        if ok:
+            self.emit_on_main_thread("server-changed", server_id)
+        return ok, message
 
     def restore_server(self, server_data: dict) -> bool:
         try:
@@ -2140,10 +1335,7 @@ class ServerManager(EventEmitter):
             except Exception:
                 pass
             if delete_files:
-                try:
-                    info.host.ops.remove_tree(info.host, str(info.server_dir))
-                except Exception:
-                    pass
+                self.delete_server_files(info)
         elif delete_files and info.server_dir.exists():
             # Journaled first: if a locked file wins this round, or the app dies
             # mid-delete, the next launch finishes the job.
@@ -2159,6 +1351,19 @@ class ServerManager(EventEmitter):
             self._withdraw_from_host(info)
         self._save()
         self.emit_on_main_thread("server-removed", server_id)
+
+    def delete_server_files(self, info: ServerInfo) -> bool:
+        """Delete a server's folder on whichever machine it is, and say whether it is gone.
+
+        Blocking; call it from a worker thread.
+        """
+        if not info.is_remote:
+            return delete_registered(info.server_dir)
+        try:
+            info.host.ops.remove_tree(info.host, str(info.server_dir))
+            return not info.server_dir.exists()
+        except Exception:
+            return False
 
     def servers_on_host(self, host_id: str) -> list[ServerInfo]:
         """Every server this app lists that lives on one particular machine."""
@@ -2360,6 +1565,9 @@ class ServerManager(EventEmitter):
 
     def get_existing_process(self, server_id: str) -> ServerProcess | None:
         return self._processes.get(server_id)
+
+    def server_id_of(self, process: ServerProcess) -> str | None:
+        return next((server_id for server_id, known in self._processes.items() if known is process), None)
 
     def get_stats(self, server_id: str) -> ServerStats | None:
         """The one ServerStats for this server's process, made on first use."""
@@ -2687,7 +1895,7 @@ class ServerManager(EventEmitter):
             if port is not None:
                 return self._port_refusal("Voice Chat", port, server_id)
             self.playit_manager.configure_voicechat_mod(
-                str(info.server_dir), server_id, voicechat_port=self.get_voicechat_port(server_id)
+                info.server_dir, server_id, voicechat_port=self.get_voicechat_port(server_id)
             )
         with self._start_lock:
             if self._closing:
@@ -2702,15 +1910,21 @@ class ServerManager(EventEmitter):
 
     def restart_server(self, server_id: str) -> None:
         """Stop, wait for the world to be saved, then start again -- on a worker thread."""
+        threading.Thread(
+            target=self._restart_and_wait, args=(server_id,), daemon=True, name=f"restart-{server_id}"
+        ).start()
+
+    def _restart_and_wait(self, server_id: str) -> tuple[bool, str]:
         process = self.get_process(server_id)
         if not process:
-            return
-
-        def worker() -> None:
+            return False, _("Server not found.")
+        if process.is_remote:
+            if not process.stop_on_host_and_wait():
+                return False, _("The server could not be stopped, so it was not restarted.")
+        else:
             process.stop_and_wait()
-            self.start_server(server_id)
-
-        threading.Thread(target=worker, daemon=True, name=f"restart-{server_id}").start()
+        refusal = self.start_server(server_id)
+        return (False, refusal.message) if refusal else (True, "")
 
     def _port_refusal(self, port_type: str, port: int, server_id: str, own_port: bool = False) -> StartRefusal:
         holder = self.running_server_name_on_port(port_type, port, server_id)
@@ -2846,422 +2060,57 @@ class ServerManager(EventEmitter):
 
         report(1.0, _("Closing"), "")
 
-    def _configured_level_name(self, server_root: Path) -> str:
-        """The folder server.properties names as the world, always a plain folder name."""
-        try:
-            cfg = ConfigManager(server_root)
-            cfg.load()
-            return level_folder_name(cfg.get("level-name", "world"))
-        except Exception:
-            return "world"
-
-    def _is_importable_world_dir(self, item: Path) -> bool:
-        if not item.is_dir():
-            return False
-        if not (item / "level.dat").is_file():
-            return False
-
-        markers = (
-            "db",  # Bedrock keeps every dimension in one LevelDB
-            "region",
-            "data",
-            "playerdata",
-            "poi",
-            "entities",
-            "stats",
-            "advancements",
-            "dimensions",
-            "DIM-1",
-            "DIM1",
-            "session.lock",
-            "uid.dat",
-        )
-        return any((item / marker).exists() for marker in markers)
-
-    def _iter_world_dirs(self, server_root: Path) -> list[Path]:
-        if not server_root.is_dir():
-            return []
-
-        level_name = self._configured_level_name(server_root)
-
-        # Bedrock keeps its worlds one level down, in worlds/<level-name>/.
-        bedrock_root = server_root / BEDROCK_WORLDS_DIR
-        if bedrock_root.is_dir():
-            found = pick_world_dir(bedrock_root, level_name)
-            if found:
-                return found
-
-        # The world the server actually loads, not whatever sorts first: with a level-name
-        # other than "world", that used to be a stale copy, or a modpack folder.
-        return pick_world_dir(server_root, level_name)
-
-    def create_world_folder(self, server_id: str, name: str, seed: str = "", level_type: str = "") -> tuple[bool, str]:
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-
+    def _why_files_are_busy(self, server_id: str) -> str:
+        if not self.get_server(server_id):
+            return _("Server not found")
         process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
+        return _("Server is running") if process and process.is_active else ""
 
-        root = info.server_dir
-        bedrock = is_bedrock(info.edition)
-        level_name = self._configured_level_name(root)
-        # Bedrock regenerates worlds/<level-name>/ on next boot and keeps its own name.
-        container = root / BEDROCK_WORLDS_DIR if bedrock else root
-        world_dir = container / (level_name or "Bedrock level") if bedrock else root / "world"
-
-        try:
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, container / level_name, world_dir)
-
-            world_dir.mkdir(parents=True, exist_ok=True)
-            cfg = ConfigManager(root)
-            cfg.load()
-            if not bedrock:
-                cfg.set_value("level-name", "world")
-            cfg.set_value("level-seed", seed.strip())
-            if level_type and not bedrock:
-                cfg.set_value("level-type", level_type)
-            cfg.save()
-        except Exception as e:
-            return False, str(e)
-
-        self.emit_on_main_thread("server-changed", server_id)
-        return True, world_dir.name
-
-    def _find_world_root(self, extracted: Path) -> Path | None:
-        """Locate the world inside an extracted archive.
-
-        A .mcworld puts level.dat straight at the archive root, while our own world
-        zips nest it one level down under the world folder's name.
-        """
-        if self._is_importable_world_dir(extracted):
-            return extracted
-
-        try:
-            children = sorted((p for p in extracted.iterdir() if p.is_dir()), key=lambda p: p.name.lower())
-        except OSError:
-            return None
-
-        return next((child for child in children if self._is_importable_world_dir(child)), None)
+    def create_world_folder(self, server_id: str, seed: str = "", level_type: str = "") -> tuple[bool, str]:
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        return self._announce_if_changed(server_id, world_files.reset_world(self._servers[server_id], seed, level_type))
 
     def import_world_folder(self, server_id: str, source: str | Path) -> tuple[bool, str]:
         """Import a world from a folder or from a .mcworld/.zip archive."""
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        return self._announce_if_changed(server_id, world_files.import_world(self._servers[server_id], source))
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        src = Path(source).expanduser()
-
-        if src.is_file():
-            if src.suffix.lower() not in WORLD_ARCHIVE_SUFFIXES:
-                return False, _("Select a .mcworld or .zip world archive")
-            with scratch_dir("niksnaks-hosting-world-") as td:
-                staged = td / "extracted"
-                try:
-                    _safe_extract_zip(src, staged)
-                except (OSError, ValueError, zipfile.BadZipFile) as e:
-                    return False, str(e)
-
-                world = self._find_world_root(staged)
-                if not world:
-                    return False, _("Archive does not contain a Minecraft world")
-                return self._replace_server_world(info, world)
-
-        if not src.is_dir():
-            return False, _("Selected world folder does not exist")
-        if not self._is_importable_world_dir(src):
-            return False, _("Selected folder does not look like a Minecraft world")
-
-        return self._replace_server_world(info, src)
-
-    def _replace_server_world(self, info: ServerInfo, src: Path) -> tuple[bool, str]:
-        root = info.server_dir
-        bedrock = is_bedrock(info.edition)
-        level_name = self._configured_level_name(root)
-        container = root / BEDROCK_WORLDS_DIR if bedrock else root
-        dst = container / (level_name or "Bedrock level") if bedrock else root / "world"
-        replaced = (container / level_name, dst)
-        # The folders deleted to make room could hold the very world being imported: the
-        # server's own world, picked in the file chooser. Deleting first would lose both.
-        if any(_paths_overlap(src, folder) for folder in replaced):
-            return False, _("This is the server's own world folder. Choose a copy stored somewhere else.")
-        if info.is_remote:
-            return self._replace_world_on_host(info, src, container, dst, replaced)
-        try:
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, *replaced)
-        except OSError as e:
-            # Nothing has been copied yet, so there is nothing to clean up either.
-            return False, str(e)
-
-        try:
-            shutil.copytree(src, dst)
-            self._point_config_at_world(root, bedrock, src)
-        except Exception as e:
-            if dst.exists():
-                robust_rmtree(dst)
-            return False, str(e)
-
-        self.emit_on_main_thread("server-changed", info.id)
-        return True, dst.name
-
-    def _replace_world_on_host(self, info: ServerInfo, src: Path, container, dst, replaced) -> tuple[bool, str]:
-        """The same for a server on a host: upload one zip, unpack it there, then swap the folders."""
-        host = info.host
-        staging = None
-        uploaded = info.server_dir / f"{HOST_IMPORT_PREFIX}{uuid.uuid4().hex}.zip"
-        try:
-            _sweep_host_leftovers(info)
-            try:
-                with scratch_dir("niksnaks-hosting-world-") as td:
-                    archive = td / "world.zip"
-                    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-                        for item in src.rglob("*"):
-                            if item.is_file():
-                                zf.write(item, arcname="world/" + item.relative_to(src).as_posix())
-                    host.upload(archive, uploaded)
-                staging = _unpack_on_host(info, uploaded)
-            finally:
-                with contextlib.suppress(Exception):
-                    uploaded.unlink(missing_ok=True)
-
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, *replaced)
-            (staging / "world").rename(dst)
-            self._point_config_at_world(info.server_dir, is_bedrock(info.edition), src)
-        except Exception as e:
-            return False, str(e)
-        finally:
-            if staging is not None:
-                _remove_on_host_quietly(host, staging)
-
-        self.emit_on_main_thread("server-changed", info.id)
-        return True, dst.name
-
-    @staticmethod
-    def _point_config_at_world(root, bedrock: bool, src: Path) -> None:
-        # Bedrock worlds carry their settings inside the level, not in server.properties,
-        # and their level.dat is not the Java NBT format this reader understands.
-        if bedrock:
-            return
-        from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
-
-        seed, wtype = get_world_info(src)
-        cfg = ConfigManager(root)
-        cfg.load()
-        cfg.set_value("level-name", "world")
-        cfg.set_value("level-seed", seed or "")
-        if wtype:
-            cfg.set_value("level-type", wtype)
-        cfg.save()
+    def _announce_if_changed(self, server_id: str, result: tuple[bool, str]) -> tuple[bool, str]:
+        if result[0]:
+            self.emit_on_main_thread("server-changed", server_id)
+        return result
 
     def export_world_zip(self, server_id: str, world: str | Path, destination: str | Path) -> tuple[bool, str]:
         info = self.get_server(server_id)
         if not info:
             return False, _("Server not found")
-
-        world_path = Path(world)
-        if not world_path.is_absolute():
-            world_path = info.server_dir / world_path
-        if not world_path.is_dir():
-            return False, _("World folder does not exist")
-
-        try:
-            world_path.resolve().relative_to(info.server_dir.resolve())
-        except ValueError:
-            return False, _("World folder is outside this server")
-
-        dest = Path(destination).expanduser()
-        if dest.suffix.lower() not in WORLD_ARCHIVE_SUFFIXES:
-            dest = dest.with_name(dest.name + ".zip")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-
-        # Minecraft only recognises a .mcworld whose contents sit at the archive
-        # root; our own .zip exports keep the wrapping world folder.
-        flat = dest.suffix.lower() == ".mcworld"
-
-        try:
-            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
-                for item in world_path.rglob("*"):
-                    if not item.is_file():
-                        continue
-                    relative = item.relative_to(world_path)
-                    arc = relative if flat else Path(world_path.name) / relative
-                    zf.write(item, arcname=str(arc).replace("\\", "/"))
-        except Exception as e:
-            return False, str(e)
-
-        return True, str(dest)
+        return world_files.export_world(info, world, destination)
 
     def create_world_backup(self, server_id: str, auto: bool = False, progress_callback=None) -> tuple[bool, str]:
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-        if info.is_remote:
-            return False, _("Backups are only made of servers on this computer.")
-
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
-            return False, _("Server directory does not exist")
-
-        worlds = self._iter_world_dirs(root)
-        if not worlds:
-            return False, _("No world folder found")
-
-        prefix = AUTO_BACKUP_PREFIXES[0] if auto else WORLD_BACKUP_PREFIXES[0]
-        name = f"{prefix}{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-        def on_file(done: int, total: int) -> None:
-            if progress_callback:
-                progress_callback(done / total, _("Backing up world... {}/{}").format(done, total))
-
-        try:
-            # Listing first costs a second walk but is what turns the zip loop into a
-            # fraction; without it a backup taken while the app is quitting looks hung.
-            files = [item for item in worlds[0].rglob("*") if item.is_file()]
-            backup_path = self._write_backup(root / BACKUPS_DIR, name, root, files, on_file)
-        except Exception as e:
-            return False, str(e)
-
-        self._cleanup_old_backups(server_id)
-        return True, backup_path.name
+        return self._back_up(server_id, lambda info: backups.back_up_world(info, auto, progress_callback))
 
     def create_full_backup(self, server_id: str) -> tuple[bool, str]:
+        return self._back_up(server_id, backups.back_up_everything)
+
+    def _back_up(self, server_id: str, make: Callable[[ServerInfo], tuple[bool, str]]) -> tuple[bool, str]:
         info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-        if info.is_remote:
+        if info and info.is_remote:
             return False, _("Backups are only made of servers on this computer.")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        ok, message = make(info)
+        if ok and self.preferences.auto_delete_old_backups:
+            backups.delete_old_backups(info)
+        return ok, message
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
-            return False, _("Server directory does not exist")
-
-        backups_dir = root / BACKUPS_DIR
-        version = info.mc_version if info.mc_version else "unknown"
-        name = f"{FULL_BACKUP_PREFIXES[0]}{version}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-        try:
-            files = [item for item in root.rglob("*") if item.is_file() and not item.is_relative_to(backups_dir)]
-            backup_path = self._write_backup(backups_dir, name, root, files)
-        except Exception as e:
-            return False, str(e)
-
-        self._cleanup_old_backups(server_id)
-        return True, backup_path.name
-
-    def _write_backup(self, backups_dir: Path, name: str, root: Path, files: list[Path], on_file=None) -> Path:
-        """Zip *files* into backups_dir as <name>.zip, a name that only appears once the zip is complete."""
-        backups_dir.mkdir(parents=True, exist_ok=True)
-        part = backups_dir / f".{name}-{uuid.uuid4().hex}.part"
-        # Journaled so that one cut off by a quit is deleted at the next launch.
-        register_pending_deletion(part)
-        try:
-            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
-                for done, item in enumerate(files, start=1):
-                    zf.write(item, arcname=item.relative_to(root).as_posix())
-                    if on_file:
-                        on_file(done, len(files))
-            with self._backup_name_lock:
-                target = backups_dir / f"{name}.zip"
-                copy = 1
-                while target.exists():
-                    copy += 1
-                    target = backups_dir / f"{name}-{copy}.zip"
-                part.rename(target)
-        except BaseException:
-            delete_registered(part)
-            raise
-        unregister_pending_deletion(part)
-        return target
-
-    def list_full_backups(self) -> list[FullBackupOption]:
+    def list_full_backups(self) -> list[backups.FullBackupOption]:
         """Every full backup across all servers, newest first."""
-        options: list[FullBackupOption] = []
-
-        for info in self._servers.values():
-            # Only this computer's. A backup on another machine cannot be unpacked into a
-            # new server anyway -- create_server_from_backup reads the archive with
-            # zipfile, off this disk -- and looking for one is an SSH round trip per
-            # server, from a dialog's constructor, that raises when the machine is asleep.
-            if info.is_remote:
-                continue
-            for dir_name in BACKUP_DIR_NAMES:
-                backups_dir = info.server_dir / dir_name
-                if not backups_dir.is_dir():
-                    continue
-                try:
-                    entries = list(backups_dir.iterdir())
-                except OSError:
-                    continue
-
-                for path in entries:
-                    if path.suffix.lower() != ".zip" or not path.name.startswith(FULL_BACKUP_PREFIXES):
-                        continue
-                    if not path.is_file():
-                        continue
-                    try:
-                        created = datetime.fromtimestamp(path.stat().st_mtime)
-                    except OSError:
-                        continue
-                    options.append(
-                        FullBackupOption(
-                            path=path,
-                            server_id=info.id,
-                            server_name=info.name,
-                            edition=info.edition,
-                            mc_version=self.backup_game_version(path) or info.mc_version,
-                            created_at=created,
-                        )
-                    )
-
-        return sorted(options, key=lambda option: option.created_at, reverse=True)
-
-    @staticmethod
-    def peek_backup_edition(archive: Path) -> str:
-        """Read a backup's archive index to see which edition it holds, without extracting."""
-        try:
-            with zipfile.ZipFile(archive, "r") as zf:
-                names = zf.namelist()
-        except (OSError, zipfile.BadZipFile):
-            return EDITION_JAVA
-
-        roots = {name.split("/", 1)[0] for name in names}
-        return EDITION_BEDROCK if roots.intersection(BEDROCK_BINARY_NAMES) else EDITION_JAVA
-
-    @staticmethod
-    def _detect_backup_layout(staged: Path, source: ServerInfo | None) -> tuple[str, str]:
-        """Work out (edition, loader) from the files a backup actually contains.
-
-        The archive is the only reliable witness for a backup browsed off disk; a
-        backup taken from a known server just confirms what that server already says.
-        """
-        from niksnaks_hosting.shared.backend.loader_launch import is_loader_installed
-
-        if any((staged / name).is_file() for name in BEDROCK_BINARY_NAMES):
-            return EDITION_BEDROCK, LOADER_FABRIC
-        if source and is_bedrock(source.edition):
-            return EDITION_BEDROCK, LOADER_FABRIC
-
-        for loader in (LOADER_NEOFORGE, LOADER_FORGE, LOADER_FABRIC):
-            if is_loader_installed(staged, loader):
-                return EDITION_JAVA, loader
-
-        return EDITION_JAVA, source.loader_type if source else LOADER_FABRIC
+        return backups.list_full_backups(self.servers)
 
     def create_server_from_backup(
         self,
@@ -3299,7 +2148,7 @@ class ServerManager(EventEmitter):
             staged = td / "server"
             report(0.05, _("Reading backup..."))
             try:
-                _safe_extract_zip(src, staged)
+                world_files.safe_extract_zip(src, staged)
             except (OSError, ValueError, zipfile.BadZipFile) as e:
                 return False, str(e), None
 
@@ -3307,8 +2156,8 @@ class ServerManager(EventEmitter):
                 return False, _("Backup archive is empty"), None
 
             report(0.45, _("Detecting server type..."))
-            edition, loader_type = self._detect_backup_layout(staged, source)
-            mc_version = self.backup_game_version(src) or (source.mc_version if source else "")
+            edition, loader_type = backups.detect_backup_layout(staged, source)
+            mc_version = backups.backup_game_version(src) or (source.mc_version if source else "")
 
             info = self.add_server(
                 name=name,
@@ -3325,7 +2174,7 @@ class ServerManager(EventEmitter):
                 for item in staged.iterdir():
                     # The new server starts its own backup history rather than
                     # inheriting the source server's archives.
-                    if item.name in BACKUP_DIR_NAMES:
+                    if item.name in backups.BACKUP_DIR_NAMES:
                         continue
                     destination = info.server_dir / item.name
                     if item.is_dir():
@@ -3366,162 +2215,27 @@ class ServerManager(EventEmitter):
         self.emit_on_main_thread("server-changed", info.id)
         return True, info.id, info
 
-    def _cleanup_old_backups(self, server_id: str) -> None:
-        """Delete this app's backups older than BACKUP_MAX_AGE_DAYS, except the newest few of each kind."""
-        if not self.preferences.auto_delete_old_backups:
-            return
-        info = self.get_server(server_id)
-        if not info:
-            return
-        backups_dir = info.server_dir / BACKUPS_DIR
-        if not backups_dir.is_dir():
-            return
-        dated = []
-        for path in backups_dir.glob("*.zip"):
-            try:
-                dated.append((path.stat().st_mtime, path))
-            except OSError:
-                continue
-        dated.sort(reverse=True)
-        cutoff = time.time() - BACKUP_MAX_AGE_DAYS * 86400
-        for prefixes in BACKUP_KINDS:
-            of_kind = [(mtime, path) for mtime, path in dated if path.name.startswith(prefixes)]
-            for mtime, path in of_kind[BACKUPS_KEPT_PER_KIND:]:
-                if mtime < cutoff:
-                    with contextlib.suppress(OSError):
-                        path.unlink()
-
-    def _restore_on_host(self, info: ServerInfo, zip_path, is_full: bool, report) -> None:
-        """restore_world_backup for a server on a host, where the backup zip already is."""
-        host = info.host
-        root = info.server_dir
-        _sweep_host_leftovers(info)
-        report(0.05, _("Unpacking backup on {}...").format(host.name))
-        staging = _unpack_on_host(info, zip_path)
-        try:
-            if is_full:
-                report(0.5, _("Clearing old server files..."))
-                kept = (*BACKUP_DIR_NAMES, staging.name)
-                _remove_world_folders(info, *(item for item in root.iterdir() if item.name not in kept))
-                report(0.8, _("Restoring files..."))
-                for item in staging.iterdir():
-                    if item.name not in BACKUP_DIR_NAMES:
-                        item.rename(root / item.name)
-                return
-
-            extracted = self._iter_world_dirs(staging)
-            if not extracted:
-                raise OSError(_("This backup does not contain any world data."))
-            container = root / BEDROCK_WORLDS_DIR if is_bedrock(info.edition) else root
-            container.mkdir(parents=True, exist_ok=True)
-            dst = container / self._configured_level_name(root)
-            report(0.5, _("Clearing the old world..."))
-            _remove_world_folders(info, dst)
-            report(0.8, _("Restoring world..."))
-            extracted[0].rename(dst)
-        finally:
-            _remove_on_host_quietly(host, staging)
-
     def restore_world_backup(self, server_id: str, zip_path: Path, progress_callback=None) -> tuple[bool, str]:
-        """Put a backup back on disk, reporting (fraction, message) as it goes.
-
-        The work splits into reading the archive out to a staging folder and copying that
-        into the server, and both halves are slow enough to be worth showing separately.
-        """
+        """Put a backup back on disk, reporting (fraction, message) as it goes."""
 
         def report(fraction: float, message: str) -> None:
             if progress_callback:
                 progress_callback(max(0.0, min(1.0, fraction)), message)
 
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
+        info = self._servers[server_id]
+        if not info.server_dir.exists():
             return False, _("Server directory does not exist")
 
         if not zip_path.exists():
             return False, _("Backup file not found")
 
-        is_full = zip_path.name.startswith(FULL_BACKUP_PREFIXES)
-
-        if info.is_remote:
-            try:
-                self._restore_on_host(info, zip_path, is_full, report)
-            except Exception as e:
-                return False, str(e)
-            report(1.0, _("Restored."))
-            return True, _("Restored.")
-
         try:
-            with scratch_dir("niksnaks-hosting-restore-") as td:
-                tmp_root = td.resolve()
-
-                report(0.01, _("Reading backup..."))
-                _safe_extract_zip(
-                    zip_path,
-                    tmp_root,
-                    on_progress=lambda done, total, name: report(
-                        0.02 + 0.48 * (done / total if total else 1.0),
-                        _("Reading backup... {}/{}").format(done, total),
-                    ),
-                )
-
-                # Copying is the other half of the work, so it needs its own file count
-                # to divide by. The tree was just written, so this walk is cheap.
-                copy_total = 0
-                copied = 0
-
-                def on_copied(_name: str) -> None:
-                    nonlocal copied
-                    copied += 1
-                    report(
-                        0.55 + 0.42 * (copied / copy_total if copy_total else 1.0),
-                        _("Restoring files... {}/{}").format(copied, copy_total),
-                    )
-
-                if is_full:
-                    report(0.51, _("Clearing old server files..."))
-                    for item in root.iterdir():
-                        if item.name in BACKUP_DIR_NAMES:
-                            continue
-                        # Anything that survives here ends up mixed into the restored
-                        # server, so locked and read-only files must go too.
-                        robust_rmtree(item)
-
-                    copy_total = _count_files(tmp_root)
-                    report(0.55, _("Restoring files..."))
-                    for item in tmp_root.iterdir():
-                        _copy_tree_with_progress(item, root / item.name, on_file=on_copied)
-                else:
-                    extracted_worlds = self._iter_world_dirs(tmp_root)
-                    if not extracted_worlds:
-                        return False, _("This backup does not contain any world data.")
-                    backed_up = extracted_worlds[0]
-
-                    bedrock = is_bedrock(info.edition)
-                    container = root / BEDROCK_WORLDS_DIR if bedrock else root
-                    container.mkdir(parents=True, exist_ok=True)
-                    # The backup goes back as the world server.properties names, whatever
-                    # its folder was called when it was taken, so that it is the one the
-                    # server loads. That folder is all that is cleared: a world backup
-                    # holds one world and nothing else, so whatever else got deleted here
-                    # would be gone for good.
-                    dst = container / self._configured_level_name(root)
-
-                    copy_total = _count_files(backed_up)
-                    report(0.51, _("Clearing the old world..."))
-                    _remove_world_folders(info, dst)
-
-                    report(0.55, _("Restoring world..."))
-                    _copy_tree_with_progress(backed_up, dst, on_file=on_copied)
-
-            if not is_full or not self.bedrock_runtime_missing(server_id):
+            backups.restore(info, zip_path, report)
+            if info.is_remote or not backups.is_full_backup(zip_path) or not self.bedrock_runtime_missing(server_id):
                 report(1.0, _("Restored."))
                 return True, _("Restored.")
 

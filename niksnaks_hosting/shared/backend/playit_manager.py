@@ -11,11 +11,14 @@ import threading
 import time
 import urllib.request
 from datetime import datetime as dt
+from enum import Enum, auto
 from pathlib import Path
+from typing import Any
 
 import requests
 
 from niksnaks_hosting.shared.core.events import EventEmitter
+from niksnaks_hosting.shared.remote.paths import is_remote
 from niksnaks_hosting.shared.utils.constants import BEDROCK_SERVER_BINARY, DATA_DIR
 from niksnaks_hosting.shared.utils.net import make_ssl_context
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
@@ -41,6 +44,12 @@ def _split_endpoint(endpoint: str) -> tuple[str, int | None]:
     except ValueError:
         port = None
     return host.strip(), port
+
+class TunnelDeletion(Enum):
+    DELETED = auto()
+    MISSING = auto()
+    FAILED = auto()
+
 
 class PlayitManager(EventEmitter):
     setup_url = "https://playit.gg/account/setup/wizard/new-account/third-party/third-party-code?partner=hosty"
@@ -88,7 +97,6 @@ class PlayitManager(EventEmitter):
     class Tunnel:
         def __init__(self, parent: PlayitManager, tunnel_data: dict):
             self._parent = parent
-            self._cost = int(tunnel_data.get("port_count", 1) or 1)
 
             self.id = str(tunnel_data.get("id", ""))
             self.name = str(tunnel_data.get("name", ""))
@@ -96,7 +104,6 @@ class PlayitManager(EventEmitter):
             self.protocol = tunnel_data.get("port_type") or "tcp"
             self.status = str((tunnel_data.get("alloc") or {}).get("status", "pending"))
 
-            self.region = ""
             self.port: int | None = None
             self.host = ""
             self.domain = ""
@@ -109,7 +116,6 @@ class PlayitManager(EventEmitter):
                 return
 
             alloc = (tunnel_data.get("alloc") or {}).get("data") or {}
-            self.region = str(alloc.get("region", ""))
 
             try:
                 origin = (tunnel_data.get("origin") or {}).get("data") or {}
@@ -160,12 +166,9 @@ class PlayitManager(EventEmitter):
         self._read_thread: threading.Thread | None = None
         self._watch_thread: threading.Thread | None = None
 
-        self._git_base = "https://github.com/playit-cloud/playit-agent/releases"
         self._api_base = "https://api.playit.gg"
-        self._web_base = "https://playit.gg"
         self._link_worker_url = "https://playit.auto-mcs.com/link"
 
-        self.provider = "playit"
         self.directory = DATA_DIR / "playit"
         self.toml_path = self.directory / "playit.toml"
         self.tunnel_cache = self.TunnelCacheHelper(self.directory)
@@ -173,10 +176,7 @@ class PlayitManager(EventEmitter):
 
         self.session = requests.Session()
         self.agent_name = f"niksnaks-hosting ({platform.node()})"
-        self.agent_web_url = ""
         self.max_tunnels = 4
-        self.tcp_limit = 4
-        self.udp_limit = 4
         self.tunnels: dict[str, list[PlayitManager.Tunnel]] = {
             "tcp": [],
             "udp": [],
@@ -208,6 +208,10 @@ class PlayitManager(EventEmitter):
     def get_endpoint_for(self, server_id: str) -> str:
         info = self._active_server_ids.get(server_id)
         return info.get("endpoint", "") if info else ""
+
+    def set_endpoint_for(self, server_id: str, endpoint: str) -> None:
+        if server_id in self._active_server_ids:
+            self._active_server_ids[server_id]["endpoint"] = endpoint
 
     @property
     def server_id(self) -> str | None:
@@ -659,7 +663,6 @@ class PlayitManager(EventEmitter):
                 self._last_error = _("agents/rundata did not include agent_id")
                 return False
 
-            self.agent_web_url = f"{self._web_base}/account/agents/{self._agent_id}"
             self._proto_register()
             self._retrieve_tunnels()
             self.initialized = True
@@ -697,11 +700,6 @@ class PlayitManager(EventEmitter):
             return self.tunnels
 
         tcp_alloc = payload.get("tcp_alloc") or {}
-        udp_alloc = payload.get("udp_alloc") or {}
-        if "allowed" in tcp_alloc:
-            self.tcp_limit = max(1, int(tcp_alloc["allowed"]))
-        if "allowed" in udp_alloc:
-            self.udp_limit = max(1, int(udp_alloc["allowed"]))
         self.max_tunnels = max(1, int(tcp_alloc.get("allowed", self.max_tunnels)))
 
         for tunnel_data in tunnel_items:
@@ -725,7 +723,7 @@ class PlayitManager(EventEmitter):
         total = len(self.tunnels["tcp"]) + len(self.tunnels["udp"]) + len(self.tunnels["both"])
         return total < self.max_tunnels
 
-    def _read_server_port(self, server_dir: str) -> int:
+    def read_server_port(self, server_dir: str) -> int:
         default_port = 25565
         try:
             prop_path = Path(server_dir) / "server.properties"
@@ -1017,7 +1015,7 @@ class PlayitManager(EventEmitter):
 
     def _resolve_tunnel_port(self, server_dir: str, protocol: str, bedrock_port: int = 19132) -> int:
         if protocol == "tcp":
-            return self._read_server_port(server_dir)
+            return self.read_server_port(server_dir)
 
         if 1024 <= bedrock_port <= 65535:
             return bedrock_port
@@ -1042,7 +1040,6 @@ class PlayitManager(EventEmitter):
         if not ok:
             return False, msg, ""
 
-        tunnel_type_override: str | None = None
         if tunnel_kind == "voicechat":
             port = voicechat_port if 1024 <= voicechat_port <= 65535 else 24454
             tunnel_label = "voicechat"
@@ -1062,7 +1059,6 @@ class PlayitManager(EventEmitter):
                 protocol=protocol,
                 ensure=True,
                 label=tunnel_label,
-                tunnel_type=tunnel_type_override,
             )
         except Exception as e:
             return False, str(e), ""
@@ -1091,6 +1087,28 @@ class PlayitManager(EventEmitter):
             return True, _("{} tunnel ready: {}").format(display_name, endpoint), endpoint
         return True, _("{} tunnel created on {} port {}").format(display_name, protocol.upper(), port), ""
 
+    def _delete_tunnels(self, tunnels: list[Tunnel]) -> tuple[bool, set[str]]:
+        deleted_any = False
+        deleted_hostnames: list[str] = []
+        deleted_ids: set[str] = set()
+        for tunnel in tunnels:
+            if self._delete_tunnel(tunnel):
+                deleted_any = True
+                if tunnel.hostname:
+                    deleted_hostnames.append(str(tunnel.hostname))
+                if tunnel.id:
+                    deleted_ids.add(str(tunnel.id))
+
+        for server_id, info in list(self._active_server_ids.items()):
+            if info.get("tunnel_id") in deleted_ids:
+                info["endpoint"] = ""
+                info["tunnel_id"] = None
+                self._emit_endpoint_changed(server_id)
+            elif info.get("endpoint") in deleted_hostnames:
+                info["endpoint"] = ""
+                self._emit_endpoint_changed(server_id)
+        return deleted_any, deleted_ids
+
     def _regenerate_tunnel_for_protocol(
         self,
         server_id: str,
@@ -1113,27 +1131,7 @@ class PlayitManager(EventEmitter):
             port = self._resolve_tunnel_port(server_dir, protocol, bedrock_port=bedrock_port)
             display_name = _("Java") if protocol == "tcp" else _("Bedrock")
 
-        candidates = self._list_tunnels_for_port(port, protocol)
-
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
-        for sid, sinfo in list(self._active_server_ids.items()):
-            if sinfo.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._active_server_ids[sid]["tunnel_id"] = None
-                self._emit_endpoint_changed(sid)
-            elif sinfo.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._emit_endpoint_changed(sid)
+        deleted_any, _ids = self._delete_tunnels(self._list_tunnels_for_port(port, protocol))
 
         ok, msg, endpoint = self._add_tunnel_for_protocol(
             server_id,
@@ -1163,10 +1161,10 @@ class PlayitManager(EventEmitter):
         bedrock_port: int = 19132,
         voicechat_port: int = 24454,
         tunnel_kind: str = "",
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         ok, msg = self._ensure_api_ready(secret=secret, auto_install=auto_install)
         if not ok:
-            return False, msg
+            return TunnelDeletion.FAILED, msg
 
         if tunnel_kind == "voicechat":
             port = voicechat_port if 1024 <= voicechat_port <= 65535 else 24454
@@ -1177,58 +1175,20 @@ class PlayitManager(EventEmitter):
 
         candidates = self._list_tunnels_for_port(port, protocol)
         if not candidates:
-            return False, _("No {} tunnel found").format(display_name.lower())
+            return TunnelDeletion.MISSING, _("No {} tunnel found").format(display_name.lower())
 
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
+        deleted_any, _ids = self._delete_tunnels(candidates)
         if not deleted_any:
-            return False, _("Failed to delete {} tunnel").format(display_name.lower())
+            return TunnelDeletion.FAILED, _("Failed to delete {} tunnel").format(display_name.lower())
 
-        for server_id, info in list(self._active_server_ids.items()):
-            if info.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[server_id]["endpoint"] = ""
-                self._active_server_ids[server_id]["tunnel_id"] = None
-                self._emit_endpoint_changed(server_id)
-            elif info.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[server_id]["endpoint"] = ""
-                self._emit_endpoint_changed(server_id)
+        return TunnelDeletion.DELETED, _("{} tunnel deleted").format(display_name)
 
-        return True, _("{} tunnel deleted").format(display_name)
-
-    def _delete_tunnels_by_port(self, port: int, protocol: str) -> tuple[bool, str]:
+    def delete_tunnels_by_port(self, port: int, protocol: str) -> tuple[bool, str]:
         candidates = self._list_tunnels_for_port(port, protocol)
         if not candidates:
             return True, _("no tunnels to delete")
 
-        deleted_any = False
-        deleted_hostnames: list[str] = []
-        deleted_ids: set[str] = set()
-        for tunnel in candidates:
-            if self._delete_tunnel(tunnel):
-                deleted_any = True
-                if tunnel.hostname:
-                    deleted_hostnames.append(str(tunnel.hostname))
-                if tunnel.id:
-                    deleted_ids.add(str(tunnel.id))
-
-        for sid, sinfo in list(self._active_server_ids.items()):
-            if sinfo.get("tunnel_id") in deleted_ids:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._active_server_ids[sid]["tunnel_id"] = None
-                self._emit_endpoint_changed(sid)
-            elif sinfo.get("endpoint") in deleted_hostnames:
-                self._active_server_ids[sid]["endpoint"] = ""
-                self._emit_endpoint_changed(sid)
-
+        deleted_any, deleted_ids = self._delete_tunnels(candidates)
         if not deleted_any:
             return False, _("failed to delete tunnels for port {}").format(port)
         return True, _("deleted {} tunnel(s) for port {}").format(len(deleted_ids), port)
@@ -1268,7 +1228,7 @@ class PlayitManager(EventEmitter):
         server_dir: str,
         secret: str = "",
         auto_install: bool = False,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "tcp",
@@ -1318,7 +1278,7 @@ class PlayitManager(EventEmitter):
         secret: str = "",
         auto_install: bool = False,
         bedrock_port: int = 19132,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "udp",
@@ -1370,7 +1330,7 @@ class PlayitManager(EventEmitter):
         secret: str = "",
         auto_install: bool = False,
         voicechat_port: int = 24454,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "udp",
@@ -1487,12 +1447,11 @@ class PlayitManager(EventEmitter):
         return "\n".join(out) + "\n"
 
     @staticmethod
-    def _is_bedrock_install(server_dir: str) -> bool:
-        """Geyser, Floodgate and Voice Chat are Java mods with nothing to configure here."""
-        return (Path(server_dir) / BEDROCK_SERVER_BINARY).is_file()
+    def _has_no_tunnel_mods(server_dir: Any) -> bool:
+        return is_remote(server_dir) or (Path(server_dir) / BEDROCK_SERVER_BINARY).is_file()
 
-    def configure_geyser_mod(self, server_dir: str, bedrock_port: int = 19132) -> bool:
-        if self._is_bedrock_install(server_dir):
+    def configure_geyser_mod(self, server_dir: Any, bedrock_port: int = 19132) -> bool:
+        if self._has_no_tunnel_mods(server_dir):
             return True
         try:
             port = int(bedrock_port)
@@ -1511,8 +1470,8 @@ class PlayitManager(EventEmitter):
         except Exception:
             return False
 
-    def configure_floodgate_mod(self, server_dir: str) -> bool:
-        if self._is_bedrock_install(server_dir):
+    def configure_floodgate_mod(self, server_dir: Any) -> bool:
+        if self._has_no_tunnel_mods(server_dir):
             return True
         config_dir = Path(server_dir) / "config" / "Geyser-Fabric"
         config_file = config_dir / "config.yml"
@@ -1559,12 +1518,12 @@ class PlayitManager(EventEmitter):
 
     def configure_voicechat_mod(
         self,
-        server_dir: str,
+        server_dir: Any,
         server_id: str,
         endpoint: str = "",
         voicechat_port: int = 0,
     ) -> bool:
-        if self._is_bedrock_install(server_dir):
+        if self._has_no_tunnel_mods(server_dir):
             return True
 
         domain, remote_port = _split_endpoint(endpoint)

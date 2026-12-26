@@ -40,6 +40,27 @@ def playit_config_path(server_dir: Any) -> Path | None:
 _cache_lock = threading.Lock()
 _config_cache: dict[str, tuple[int, dict]] = {}
 
+def _normalized(data: dict) -> dict:
+    cfg = dict(DEFAULT_PLAYIT_CONFIG)
+    cfg.update(data)
+    cfg["secret"] = str(cfg.get("secret", ""))
+    cfg["enabled"] = bool(cfg.get("enabled", False))
+    cfg["setup_complete"] = bool(cfg.get("setup_complete", False))
+    cfg["auto_start"] = bool(cfg.get("auto_start", True))
+    cfg["auto_install"] = bool(cfg.get("auto_install", True))
+    cfg["java_endpoint"] = str(cfg.get("java_endpoint", "")).strip()
+    cfg["bedrock_endpoint"] = str(cfg.get("bedrock_endpoint", "")).strip()
+    cfg["voicechat_endpoint"] = str(cfg.get("voicechat_endpoint", "")).strip()
+    try:
+        cfg["bedrock_port"] = int(cfg.get("bedrock_port", 19132))
+    except Exception:
+        cfg["bedrock_port"] = 19132
+    try:
+        cfg["voicechat_port"] = int(cfg.get("voicechat_port", 24454))
+    except Exception:
+        cfg["voicechat_port"] = 24454
+    return cfg
+
 def load_playit_config(server_dir: Any) -> dict:
     path = playit_config_path(server_dir)
     if path is None:
@@ -68,25 +89,7 @@ def load_playit_config(server_dir: Any) -> dict:
     if not isinstance(data, dict):
         return dict(DEFAULT_PLAYIT_CONFIG)
 
-    cfg = dict(DEFAULT_PLAYIT_CONFIG)
-    cfg.update(data)
-    cfg["secret"] = str(cfg.get("secret", ""))
-    cfg["enabled"] = bool(cfg.get("enabled", False))
-    cfg["setup_complete"] = bool(cfg.get("setup_complete", False))
-    cfg["auto_start"] = bool(cfg.get("auto_start", True))
-    cfg["auto_install"] = bool(cfg.get("auto_install", True))
-    cfg["java_endpoint"] = str(cfg.get("java_endpoint", "")).strip()
-    cfg["bedrock_endpoint"] = str(cfg.get("bedrock_endpoint", "")).strip()
-    cfg["voicechat_endpoint"] = str(cfg.get("voicechat_endpoint", "")).strip()
-    try:
-        cfg["bedrock_port"] = int(cfg.get("bedrock_port", 19132))
-    except Exception:
-        cfg["bedrock_port"] = 19132
-    try:
-        cfg["voicechat_port"] = int(cfg.get("voicechat_port", 24454))
-    except Exception:
-        cfg["voicechat_port"] = 24454
-
+    cfg = _normalized(data)
     with _cache_lock:
         _config_cache[key] = (mtime_ns, dict(cfg))
     return cfg
@@ -95,25 +98,7 @@ def save_playit_config(server_dir: Any, config: dict) -> bool:
     path = playit_config_path(server_dir)
     if path is None:
         return False
-    payload = dict(DEFAULT_PLAYIT_CONFIG)
-    payload.update(config or {})
-    payload["secret"] = str(payload.get("secret", ""))
-    payload["enabled"] = bool(payload.get("enabled", False))
-    payload["setup_complete"] = bool(payload.get("setup_complete", False))
-    payload["auto_start"] = bool(payload.get("auto_start", True))
-    payload["auto_install"] = bool(payload.get("auto_install", True))
-    payload["java_endpoint"] = str(payload.get("java_endpoint", "")).strip()
-    payload["bedrock_endpoint"] = str(payload.get("bedrock_endpoint", "")).strip()
-    payload["voicechat_endpoint"] = str(payload.get("voicechat_endpoint", "")).strip()
-    try:
-        payload["bedrock_port"] = int(payload.get("bedrock_port", 19132))
-    except Exception:
-        payload["bedrock_port"] = 19132
-    try:
-        payload["voicechat_port"] = int(payload.get("voicechat_port", 24454))
-    except Exception:
-        payload["voicechat_port"] = 24454
-
+    payload = _normalized(config or {})
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:

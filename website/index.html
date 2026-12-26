@@ -39,7 +39,10 @@
 
     <section class="hero">
         <div class="hero-background">
-            <img src="img/console.png" alt="" class="hero-img" width="780" height="671" decoding="async">
+            <picture>
+                <source media="(max-width: 768px) and (orientation: portrait)" srcset="img/hero-mobile.webp" width="1170" height="1760">
+                <img src="img/hero.webp" alt="" class="hero-img" width="2880" height="1360" fetchpriority="high" decoding="async">
+            </picture>
             <div class="hero-overlay"></div>
         </div>
         <div class="hero-content">
@@ -102,7 +105,7 @@
                 <figure class="shot"><img src="img/properties.png" alt="Server properties" width="780" height="671" loading="lazy" decoding="async"><figcaption>Properties</figcaption></figure>
                 <figure class="shot"><img src="img/performance.png" alt="Performance graphs" width="780" height="671" loading="lazy" decoding="async"><figcaption>Performance</figcaption></figure>
                 <figure class="shot"><img src="img/backups.png" alt="Backups" width="780" height="671" loading="lazy" decoding="async"><figcaption>Backups</figcaption></figure>
-                <figure class="shot"><img src="img/connect.png" alt="Sharing your server" width="996" height="719" loading="lazy" decoding="async"><figcaption>Connect</figcaption></figure>
+                <figure class="shot"><img src="img/connect.png" alt="Sharing your server" width="996" height="857" loading="lazy" decoding="async"><figcaption>Connect</figcaption></figure>
             </div>
         </div>
     </section>

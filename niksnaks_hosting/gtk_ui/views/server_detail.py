@@ -23,7 +23,6 @@ class ServerDetailView(Gtk.Box):
         self._current_server: ServerInfo | None = None
         self._selected_process: ServerProcess | None = None
         self._selected_status_handler_id = None
-        self._mods_operation_handler_id = None
         self._general_status_connected: set[int] = set()
 
         self._tab_hosts: dict[str, Gtk.Box] = {}
@@ -96,9 +95,7 @@ class ServerDetailView(Gtk.Box):
         self._toolbar_view.add_bottom_bar(self._switcher_bar)
         GLib.idle_add(self._sync_switcher_bar_reveal)
 
-        self._mods_operation_handler_id = self._server_manager.connect(
-            "mods-operation-changed", self._on_mods_operation_changed
-        )
+        self._server_manager.connect("mods-operation-changed", self._on_mods_operation_changed)
         self._server_manager.connect("server-removed", self._on_server_removed)
 
     def _add_lazy_tab(self, name: str, title: str, icon: str):
@@ -236,10 +233,9 @@ class ServerDetailView(Gtk.Box):
 
     def _on_process_status_changed(self, process, status):
         if status == ServerStatus.RUNNING or status == ServerStatus.STARTING:
-            for sid, p in self._server_manager._processes.items():
-                if p is process:
-                    self._ensure_console_view(sid)
-                    break
+            server_id = self._server_manager.server_id_of(process)
+            if server_id:
+                self._ensure_console_view(server_id)
 
     def _on_selected_status_changed(self, process, status):
         self._update_toggle_for_selected(status)
@@ -305,7 +301,6 @@ class ServerDetailView(Gtk.Box):
         elif tab_name == "properties":
             props = self._ensure_props_view()
             props.reload_from_disk()
-            GLib.idle_add(props.focus_save_button)
         elif tab_name == "files":
             files = self._ensure_files_view()
             if self._current_server and self._files_view_server_id != self._current_server.id:

@@ -14,15 +14,18 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.shared.backend.mod_installer import ModState, find_jar
+from niksnaks_hosting.shared.backend.server_manager import ServerInfo
+from niksnaks_hosting.shared.utils.constants import normalize_loader
 
-from ..utils import *
+from ..utils import _format_size, _open_uri
 
 
 class ModsMixin:
-    def _begin_mod_operation(self) -> str | None:
-        if not self._server_info or not self._server_manager:
+    def _begin_mod_operation(self, info: ServerInfo | None = None) -> str | None:
+        info = info or self._server_info
+        if not info or not self._server_manager:
             return None
-        server_id = str(self._server_info.id)
+        server_id = str(info.id)
         if not server_id:
             return None
         token = uuid.uuid4().hex
@@ -43,8 +46,8 @@ class ModsMixin:
     def _mod_state(self) -> ModState:
         return ModState(self._server_dir())
 
-    def _datapacks_dir(self) -> Path | None:
-        root = self._server_dir()
+    def _datapacks_dir(self, root: Any = None) -> Path | None:
+        root = root or self._server_dir()
         if not root:
             return None
 
@@ -66,16 +69,6 @@ class ModsMixin:
 
     def _write_datapack_state(self, state: dict) -> bool:
         return self._mod_state().write_datapacks(state)
-
-    def _record_datapack_install(
-        self,
-        project_id: str,
-        title: str,
-        version_id: str,
-        filename: str,
-        version_number: str = "",
-    ) -> None:
-        self._mod_state().record_datapack(project_id, title, version_id, filename, version_number)
 
     def _is_datapack_installed(self, project_id: str) -> bool:
         pid = str(project_id).strip()
@@ -172,31 +165,8 @@ class ModsMixin:
     def _read_individual_mod_state(self) -> dict:
         return self._mod_state().read_mods()
 
-    def _write_individual_mod_state(self, state: dict) -> bool:
-        return self._mod_state().write_mods(state)
-
-    def _record_individual_mod_install(
-        self,
-        project_id: str,
-        title: str,
-        version_id: str,
-        filename: str,
-        version_number: str = "",
-    ) -> None:
-        self._mod_state().record_mod(project_id, title, version_id, filename, version_number)
-
     def _write_modpack_state(self, state: dict) -> bool:
         return self._mod_state().write_modpacks(state)
-
-    def _record_modpack_install(
-        self,
-        project_id: str,
-        version_id: str,
-        version_number: str = "",
-        title: str = "",
-        mod_files: list[str] | None = None,
-    ) -> None:
-        self._mod_state().record_modpack(project_id, version_id, version_number, title, mod_files)
 
     def _is_modpack_installed(self, project_id: str) -> bool:
         pid = str(project_id).strip()
@@ -225,11 +195,12 @@ class ModsMixin:
             return
 
         self._modpack_version_enrich_busy = True
+        state = self._mod_state()
 
         def worker():
             from niksnaks_hosting.shared.backend import modrinth_client
 
-            latest_entries = self._modpack_entries()
+            latest_entries = state.read_modpacks()["installed_projects"]
             changed = False
             payload: dict[str, dict[str, Any]] = {}
 
@@ -257,22 +228,13 @@ class ModsMixin:
             def finish_ui():
                 self._modpack_version_enrich_busy = False
                 if changed:
-                    self._write_modpack_state({"installed_projects": payload})
+                    state.write_modpacks({"installed_projects": payload})
                     self._rebuild_lists()
                 return False
 
             GLib.idle_add(finish_ui)
 
         threading.Thread(target=worker, daemon=True).start()
-
-    def _read_mod_dependency_state(self) -> dict:
-        return self._mod_state().read_dependencies()
-
-    def _write_mod_dependency_state(self, state: dict) -> bool:
-        return self._mod_state().write_dependencies(state)
-
-    def _record_dependency_installs(self, parent_filename: str, dep_versions: list) -> None:
-        self._mod_state().record_dependencies(parent_filename, dep_versions)
 
     def _dependency_dependents(self, filename: str) -> list[str]:
         return self._mod_state().dependents_of(filename)
@@ -464,16 +426,19 @@ class ModsMixin:
             return
 
         self._mods_update_busy = True
+        info = self._server_info
+        state = ModState(info.server_dir)
+        loader = normalize_loader(info.loader_type)
         self._set_mod_update_row_subtitle(_("Checking for updates..."))
 
         def worker():
             from niksnaks_hosting.shared.backend import modrinth_client
 
-            mc_version = self._server_info.mc_version if self._server_info else ""
-            modpack_entries = self._modpack_entries()
-            managed_mods = set(self._modpack_managed_mod_map().keys())
-            individual_state = self._read_individual_mod_state().get("mods", {})
-            datapack_state = self._read_datapack_state().get("datapacks", {})
+            mc_version = info.mc_version
+            modpack_entries = state.read_modpacks()["installed_projects"]
+            managed_mods = set(state.modpack_managed_mods())
+            individual_state = state.read_mods()["mods"]
+            datapack_state = state.read_datapacks()["datapacks"]
 
             refresh_needed = False
             modpack_updates = []
@@ -502,7 +467,7 @@ class ModsMixin:
                 latest = modrinth_client.find_compatible_version(
                     project_id,
                     mc_version,
-                    loader=self._server_loader(),
+                    loader=loader,
                 )
                 if not latest:
                     continue
@@ -517,7 +482,7 @@ class ModsMixin:
                         if p_data:
                             title_to_record = p_data.get("title")
 
-                    self._record_individual_mod_install(
+                    state.record_mod(
                         project_id,
                         title_to_record or project_id,
                         current_version,
@@ -534,7 +499,7 @@ class ModsMixin:
                 deps = modrinth_client.resolve_required_dependencies(
                     latest.version_id,
                     mc_version,
-                    loader=self._server_loader(),
+                    loader=loader,
                 )
                 dep_hits_modpack = any(str(dep.filename).strip().lower() in managed_mods for dep in deps)
                 if dep_hits_modpack:
@@ -564,7 +529,7 @@ class ModsMixin:
                         if p_data:
                             title_to_record = p_data.get("title")
 
-                    self._record_datapack_install(
+                    state.record_datapack(
                         project_id,
                         title_to_record or project_id,
                         current_version,
@@ -583,6 +548,11 @@ class ModsMixin:
                 GLib.idle_add(self._rebuild_lists)
 
             def show_result():
+                if self._server_info is not info:
+                    self._mods_update_busy = False
+                    self._set_mod_update_row_subtitle(_("Update check complete"))
+                    return False
+
                 total_updates = len(modpack_updates) + len(standalone_updates) + len(datapack_updates)
                 if total_updates == 0:
                     self._mods_update_busy = False
@@ -662,7 +632,7 @@ class ModsMixin:
                         self._set_mod_update_row_subtitle(_("Update check complete"))
                         return
 
-                    op_token = self._begin_mod_operation()
+                    op_token = self._begin_mod_operation(info)
                     if not op_token:
                         self._mods_update_busy = False
                         self._set_mod_update_row_subtitle(_("Update check complete"))
@@ -677,7 +647,7 @@ class ModsMixin:
                     )
                     threading.Thread(
                         target=self._apply_mod_updates,
-                        args=(modpack_updates, standalone_updates, op_token, datapack_updates),
+                        args=(info, modpack_updates, standalone_updates, op_token, datapack_updates),
                         daemon=True,
                     ).start()
 
@@ -691,6 +661,7 @@ class ModsMixin:
 
     def _apply_mod_updates(
         self,
+        info: ServerInfo,
         modpack_updates: list,
         standalone_updates: list,
         mod_operation_token: str | None = None,
@@ -698,14 +669,8 @@ class ModsMixin:
     ) -> None:
         from niksnaks_hosting.shared.backend import modrinth_client
 
-        root = self._server_dir()
-        if not root:
-            GLib.idle_add(lambda: self._alert(_("No server selected"), _("Select a server to update mods.")))
-            GLib.idle_add(lambda: self._set_mod_update_row_subtitle(_("Update check complete")))
-            GLib.idle_add(lambda: setattr(self, "_mods_update_busy", False))
-            GLib.idle_add(lambda t=mod_operation_token: self._end_mod_operation(t))
-            return
-
+        root = info.server_dir
+        state = ModState(root)
         mods_dir = root / "mods"
         mods_dir.mkdir(parents=True, exist_ok=True)
 
@@ -748,9 +713,9 @@ class ModsMixin:
                     old_path = self._find_mod_jar_path(mods_dir, name)
                     if old_path and old_path.exists():
                         old_path.unlink(missing_ok=True)
-                    self._remove_mod_from_mod_states(name)
+                    state.forget_mod(name)
 
-                self._record_modpack_install(
+                state.record_modpack(
                     project_id,
                     newer_version.version_id,
                     version_number=newer_version.version_number,
@@ -761,7 +726,7 @@ class ModsMixin:
             except Exception:
                 failed += 1
 
-        managed_mods = set(self._modpack_managed_mod_map().keys())
+        managed_mods = set(state.modpack_managed_mods())
 
         for index, (project_id, meta, latest, deps) in enumerate(standalone_updates, start=1):
             mod_title = str((meta or {}).get("title", "")).strip() or project_id
@@ -775,7 +740,7 @@ class ModsMixin:
                 deps_to_install = [dep for dep in deps if str(dep.filename).strip().lower() not in managed_mods]
 
                 old_dep_names = set()
-                dep_state = self._read_mod_dependency_state()
+                dep_state = state.read_dependencies()
                 for dep_key, parents in dep_state.get("required_by", {}).items():
                     if old_name.lower() in [p.lower() for p in parents]:
                         old_dep_names.add(dep_key)
@@ -805,22 +770,22 @@ class ModsMixin:
                     old_path = self._find_mod_jar_path(mods_dir, old_name)
                     if old_path and old_path.exists():
                         old_path.unlink(missing_ok=True)
-                    self._remove_mod_from_mod_states(old_name)
+                    state.forget_mod(old_name)
 
-                self._record_individual_mod_install(
+                state.record_mod(
                     project_id,
                     mod_title,
                     latest.version_id,
                     latest.filename,
                     version_number=latest.version_number,
                 )
-                self._record_dependency_installs(latest.filename, deps_to_install)
+                state.record_dependencies(latest.filename, deps_to_install)
                 applied += 1
             except Exception:
                 failed += 1
 
         dp_updates = datapack_updates or []
-        dp_dir = self._datapacks_dir()
+        dp_dir = self._datapacks_dir(root)
         if dp_dir:
             dp_dir.mkdir(parents=True, exist_ok=True)
         for index, (project_id, meta, latest) in enumerate(dp_updates, start=1):
@@ -840,7 +805,7 @@ class ModsMixin:
                     old_path = dp_dir / old_filename
                     if old_path.exists():
                         old_path.unlink(missing_ok=True)
-                self._record_datapack_install(
+                state.record_datapack(
                     project_id,
                     dp_title,
                     latest.version_id,
@@ -870,13 +835,14 @@ class ModsMixin:
             return
 
         dependents = self._dependency_dependents(name)
+        state = self._mod_state()
 
         def do_delete():
             self._soft_delete_with_undo(
                 path,
                 f'mod "{name}"',
                 on_refresh=self._rebuild_lists,
-                on_finalize=lambda: self._remove_mod_from_mod_states(name),
+                on_finalize=lambda: state.forget_mod(name),
             )
 
         if not dependents:

@@ -55,7 +55,7 @@ class RemoteLoaderInstaller:
             return
 
         manager = DownloadManager()
-        version_url = manager._get_version_json_url(mc_version)
+        version_url = manager.get_version_json_url(mc_version)
         if not version_url:
             raise SshError(_("Minecraft {} is not in Mojang's version list.").format(mc_version))
 

@@ -50,7 +50,6 @@ class PlayitSetupDialog(Adw.Dialog):
         self._claim_url = ""
         self._setup_started = False
         self._finalize_started = False
-        self._finished = False
         self._did_try_open_setup_link = False
 
         self.set_title(_("Set Up Playit"))
@@ -294,7 +293,6 @@ class PlayitSetupDialog(Adw.Dialog):
                 self._show_error(_("Account linked, but could not start Playit: {}").format(start_msg))
                 return
 
-        self._finished = True
 
         def ui():
             self._stack.set_visible_child_name("success")

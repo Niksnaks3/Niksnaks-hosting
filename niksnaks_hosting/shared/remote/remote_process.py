@@ -81,11 +81,6 @@ class RemoteServerProcess(ServerProcess):
         self._console_thread: threading.Thread | None = None
         self._watch_thread: threading.Thread | None = None
         self._stopping = threading.Event()
-        # Adoption is asked for from more than one thread -- once when the process is
-        # first built, and again by every state sweep while it still looks stopped --
-        # and each round is slow enough over SSH that the next can start before it has
-        # finished. Two that got through would leave two console readers on one server.
-        self._adopt_lock = threading.Lock()
         self._last_heartbeat = 0.0
         # Set when the running process was found rather than started by this class --
         # it did not come from our unit/task, so its liveness has to be polled by
@@ -245,7 +240,7 @@ class RemoteServerProcess(ServerProcess):
             self.status = ServerStatus.STOPPED
             return
 
-        self._stopping.clear()
+        self._stopping = threading.Event()
         # Ask once up front rather than leaving the pid blank until the first poll:
         # the performance view wants it as soon as the server appears to be running.
         try:
@@ -360,6 +355,23 @@ class RemoteServerProcess(ServerProcess):
         """
         return True
 
+    def stop_on_host_and_wait(self) -> bool:
+        """Stop the server on its host and block until it is down, as a restart needs.
+
+        stop_and_wait is the one quitting calls, and leaves the server alone. Returns
+        False when the server is still up, or when the host cannot say that it is not.
+        """
+        self.stop()
+        while self._status == ServerStatus.STOPPING:
+            time.sleep(0.2)
+        if self.is_active:
+            return False
+        try:
+            return not self.service.state().active
+        except Exception as e:
+            self._note_unreachable(e)
+            return False
+
     def kill(self) -> None:
         def worker() -> None:
             try:
@@ -415,6 +427,8 @@ class RemoteServerProcess(ServerProcess):
 
     # -------------------------------------------------------------------- output
     def _start_console_reader(self, tail_lines: int = 0) -> None:
+        stopping = self._stopping
+
         def reader() -> None:
             try:
                 channel = self.service.follow_console(tail_lines=tail_lines)
@@ -425,7 +439,7 @@ class RemoteServerProcess(ServerProcess):
             self._console_channel = channel
             pending = ""
             try:
-                while not self._stopping.is_set():
+                while not stopping.is_set():
                     if channel.recv_ready():
                         chunk = channel.recv(65536).decode("utf-8", errors="replace")
                         if not chunk:
@@ -435,7 +449,7 @@ class RemoteServerProcess(ServerProcess):
                         # up as two broken console lines.
                         *lines, pending = pending.split("\n")
                         for line in lines:
-                            self._handle_console_line(line + "\n")
+                            self._handle_output_line(line + "\n")
                     elif channel.exit_status_ready():
                         break
                     else:
@@ -444,7 +458,7 @@ class RemoteServerProcess(ServerProcess):
                 pass
             finally:
                 if pending.strip():
-                    self._handle_console_line(pending)
+                    self._handle_output_line(pending)
                 try:
                     channel.close()
                 except Exception:
@@ -453,20 +467,14 @@ class RemoteServerProcess(ServerProcess):
         self._console_thread = threading.Thread(target=reader, daemon=True)
         self._console_thread.start()
 
-    def _handle_console_line(self, line: str) -> None:
-        # Identical treatment to a local server: the text is the same either way.
-        if self._status == ServerStatus.STARTING and self._is_ready_line(line):
-            self.status = ServerStatus.RUNNING
-        self._update_player_count_from_output(line)
-        self._emit_output(line)
-
     def _start_state_watch(self) -> None:
         """Notice a server that stopped without the app asking it to."""
+        stopping = self._stopping
 
         def watcher() -> None:
-            while not self._stopping.is_set():
+            while not stopping.is_set():
                 time.sleep(STATE_POLL_SECONDS)
-                if self._stopping.is_set() or self._status == ServerStatus.STOPPED:
+                if stopping.is_set() or self._status == ServerStatus.STOPPED:
                     return
                 if self._foreign:
                     # There is no unit/task behind this process to ask about itself, so
@@ -504,7 +512,7 @@ class RemoteServerProcess(ServerProcess):
                 self._finish_stopped()
                 return
 
-        self._watch_thread = threading.Thread(target=watcher, daemon=True)
+        self._watch_thread = threading.Thread(target=watcher, daemon=True, name=f"watch-{self.server_id}")
         self._watch_thread.start()
 
     def _console_reaches_server(self) -> bool:
@@ -660,7 +668,7 @@ class RemoteServerProcess(ServerProcess):
 
         self._pid = pid
         self.status = ServerStatus.RUNNING
-        self._stopping.clear()
+        self._stopping = threading.Event()
         self._claim_ownership()
         if self._foreign:
             self._emit_output(
@@ -672,14 +680,3 @@ class RemoteServerProcess(ServerProcess):
         # separately and then replayed again by a stream that starts from the top.
         self._start_console_reader(tail_lines=ADOPT_TAIL_LINES)
         self._start_state_watch()
-
-    def refresh_state(self) -> None:
-        """Ask the host again whether this server is up, for one that looks stopped.
-
-        A running server has a watcher of its own and needs nothing from here. A stopped
-        one has nothing watching it, so a server started on the far machine after this
-        app opened would otherwise stay greyed out until the next launch.
-        """
-        if self._status != ServerStatus.STOPPED:
-            return
-        self.adopt_running_state()

@@ -15,7 +15,7 @@ from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
 from niksnaks_hosting.shared.backend import mod_installer
 from niksnaks_hosting.shared.utils.constants import LOADER_FABRIC, get_loader_display_name, normalize_loader
 
-from ..utils import *
+from ..utils import _format_compact_count, _open_uri
 
 
 class ModrinthMixin:
@@ -41,7 +41,6 @@ class ModrinthMixin:
         self._modrinth_nav.connect("popped", lambda _nav, _page: self._refresh_modrinth_rows_install_state())
 
         outer_page = Adw.NavigationPage(title=_("Modrinth"), child=self._modrinth_nav)
-        self._modrinth_page = outer_page
         if self._push_fullscreen_page_cb:
             if self._modrinth_header:
                 self._modrinth_header.set_show_end_title_buttons(True)
@@ -435,12 +434,12 @@ class ModrinthMixin:
                             _set_row_btn(btn_label, True)
             i += 1
 
-    def _configure_known_mod_after_download(self, hit) -> None:
-        if not self._server_manager or not self._server_info:
+    def _configure_known_mod_after_download(self, info, hit) -> None:
+        if not self._server_manager or not info:
             return
         mod_installer.configure_known_mod(
             self._server_manager,
-            self._server_info,
+            info,
             slug=str(getattr(hit, "slug", "") or ""),
             title=str(getattr(hit, "title", "") or ""),
             project_id=str(getattr(hit, "project_id", "") or ""),
@@ -702,6 +701,11 @@ class ModrinthMixin:
     ) -> None:
         from niksnaks_hosting.shared.backend import modrinth_client
 
+        info = self._server_info
+        root = self._server_dir()
+        state = mod_installer.ModState(root)
+        loader = self._server_loader()
+
         def _set_btns(label=None, sensitive=None):
             for b in install_btns:
                 if label is not None:
@@ -721,7 +725,7 @@ class ModrinthMixin:
             def ui_ok_dp(fname: str, dep_count: int):
                 _finish_dp_progress()
                 _set_btns(_("Installed"), False)
-                self._record_datapack_install(
+                state.record_datapack(
                     hit.project_id,
                     hit.title,
                     chosen.version_id,
@@ -761,10 +765,9 @@ class ModrinthMixin:
                     return on_bytes
 
                 try:
-                    root = self._server_dir()
                     if not root:
                         raise RuntimeError("No server selected.")
-                    dp_dir = self._datapacks_dir()
+                    dp_dir = self._datapacks_dir(root)
                     if not dp_dir:
                         raise RuntimeError("Could not determine datapacks folder.")
                     dp_dir.mkdir(parents=True, exist_ok=True)
@@ -777,7 +780,7 @@ class ModrinthMixin:
                             dep_dest,
                             on_bytes=report_file(position, dep.filename),
                         )
-                        self._record_datapack_install(
+                        state.record_datapack(
                             dep.project_id,
                             dep.name or dep.filename,
                             dep.version_id,
@@ -841,7 +844,7 @@ class ModrinthMixin:
                         mc_version,
                         loader="datapack",
                     )
-                    dp_state = self._read_datapack_state().get("datapacks", {})
+                    dp_state = state.read_datapacks()["datapacks"]
                     installed_ids = set(dp_state.keys())
 
                     deps_to_install = []
@@ -866,7 +869,7 @@ class ModrinthMixin:
             def ui_ok_pack(downloaded_count: int, override_count: int, managed_mods: list[str]):
                 pack_progress.finish()
                 _set_btns(_("Installed"), False)
-                self._record_modpack_install(
+                state.record_modpack(
                     hit.project_id,
                     chosen.version_id,
                     version_number=chosen.version_number,
@@ -885,7 +888,7 @@ class ModrinthMixin:
 
             def ui_err_pack(msg: str):
                 pack_progress.finish()
-                if self._is_modpack_installed(hit.project_id):
+                if hit.project_id in state.read_modpacks()["installed_projects"]:
                     _set_btns(_("Installed"), False)
                     self._end_mod_operation(op_token)
                     self._alert(_("Install failed"), msg)
@@ -902,7 +905,6 @@ class ModrinthMixin:
 
             def install_pack_thread():
                 try:
-                    root = self._server_dir()
                     if not root:
                         raise RuntimeError("No server selected.")
 
@@ -969,13 +971,12 @@ class ModrinthMixin:
                     progress.update(fraction, detail=detail)
 
             try:
-                root = self._server_dir()
                 if not root:
                     raise RuntimeError("No server selected.")
                 installed_dep_count = mod_installer.download_mod(
                     root, hit.project_id, hit.title, chosen, deps_to_install, all_required_deps, progress=report
                 )
-                self._configure_known_mod_after_download(hit)
+                self._configure_known_mod_after_download(info, hit)
                 GLib.idle_add(lambda f=chosen.filename, c=installed_dep_count: ui_ok(f, c))
             except Exception as e:
                 GLib.idle_add(lambda m=str(e): ui_err(m))
@@ -1020,10 +1021,9 @@ class ModrinthMixin:
 
         def resolve_and_prompt():
             try:
-                root = self._server_dir()
                 if not root:
                     raise RuntimeError("No server selected.")
-                deps_to_install, deps = mod_installer.plan_dependencies(root, chosen, mc_version, self._server_loader())
+                deps_to_install, deps = mod_installer.plan_dependencies(root, chosen, mc_version, loader)
                 GLib.idle_add(lambda d=deps_to_install, a=deps: prompt_dependencies(d, a))
             except Exception as e:
                 GLib.idle_add(lambda m=str(e): ui_err(m))

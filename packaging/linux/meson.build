@@ -19,16 +19,6 @@ install_data(
 )
 
 install_data(
-  'com.niksnakshosting.Crucible.svg',
-  install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps'
-)
-
-install_data(
-  'com.niksnakshosting.Carabiner.svg',
-  install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps'
-)
-
-install_data(
   'sliders-horizontal-symbolic.svg',
   install_dir: get_option('datadir') / 'icons/hicolor/scalable/actions'
 )
