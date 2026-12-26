@@ -467,27 +467,9 @@ def _adopt_fields(existing: ServerInfo, fresh: ServerInfo) -> None:
     a record nothing else updates. The id is never copied -- it is what makes these two
     the same server.
     """
-    for field in (
-        "name",
-        "mc_version",
-        "edition",
-        "loader_type",
-        "loader_version",
-        "ram_mb",
-        "java_version",
-        "jvm_args",
-        "icon_path",
-        "created_at",
-        "path",
-        "autostart",
-        "host_id",
-        "remote_id",
-        "mirrored",
-        "daily_restart",
-        "daily_backup",
-        "daily_time",
-    ):
-        setattr(existing, field, getattr(fresh, field))
+    for field in fresh.to_dict():
+        if field != "id":
+            setattr(existing, field, getattr(fresh, field))
 
 
 def _host_record(info: ServerInfo) -> dict:
