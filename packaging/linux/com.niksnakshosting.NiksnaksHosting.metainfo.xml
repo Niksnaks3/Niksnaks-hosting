@@ -47,6 +47,15 @@
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
+    <release version="1.7.1" date="2026-12-26">
+      <description>
+        <ul>
+          <li>A server made from a backup now gets the Java it needs, so it starts on a computer that did not have it yet</li>
+          <li>Starting a server whose Java is missing downloads it first, instead of failing with a file error</li>
+          <li>Java that is installed or changed while the app is open is used at the next start, without restarting the app</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.7.0" date="2026-12-15">
       <description>
         <ul>
