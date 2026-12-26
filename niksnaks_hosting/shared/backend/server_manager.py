@@ -2698,7 +2698,7 @@ class ServerManager(EventEmitter):
             if port is not None:
                 return self._port_refusal("Voice Chat", port, server_id)
             self.playit_manager.configure_voicechat_mod(
-                str(info.server_dir), server_id, voicechat_port=self.get_voicechat_port(server_id)
+                info.server_dir, server_id, voicechat_port=self.get_voicechat_port(server_id)
             )
         with self._start_lock:
             if self._closing:

@@ -450,7 +450,7 @@ def configure_known_mod(manager: Any, info: Any, slug: str = "", title: str = ""
         str(project_id or "").strip().lower(),
     }
     playit = manager.playit_manager
-    server_dir = str(info.server_dir)
+    server_dir = info.server_dir
     if "geyser" in identifiers:
         playit.configure_geyser_mod(server_dir)
     elif "floodgate" in identifiers:

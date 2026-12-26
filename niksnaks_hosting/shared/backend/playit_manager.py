@@ -12,10 +12,12 @@ import time
 import urllib.request
 from datetime import datetime as dt
 from pathlib import Path
+from typing import Any
 
 import requests
 
 from niksnaks_hosting.shared.core.events import EventEmitter
+from niksnaks_hosting.shared.remote.paths import is_remote
 from niksnaks_hosting.shared.utils.constants import BEDROCK_SERVER_BINARY, DATA_DIR
 from niksnaks_hosting.shared.utils.net import make_ssl_context
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
@@ -1470,12 +1472,16 @@ class PlayitManager(EventEmitter):
         return "\n".join(out) + "\n"
 
     @staticmethod
-    def _is_bedrock_install(server_dir: str) -> bool:
-        """Geyser, Floodgate and Voice Chat are Java mods with nothing to configure here."""
-        return (Path(server_dir) / BEDROCK_SERVER_BINARY).is_file()
+    def _has_no_tunnel_mods(server_dir: Any) -> bool:
+        """Whether there is no Geyser, Floodgate or Voice Chat to configure for tunnels here.
 
-    def configure_geyser_mod(self, server_dir: str, bedrock_port: int = 19132) -> bool:
-        if self._is_bedrock_install(server_dir):
+        They are Java mods, so not on a Bedrock server. And playit runs on this computer,
+        so it does not reach a server on another one.
+        """
+        return is_remote(server_dir) or (Path(server_dir) / BEDROCK_SERVER_BINARY).is_file()
+
+    def configure_geyser_mod(self, server_dir: Any, bedrock_port: int = 19132) -> bool:
+        if self._has_no_tunnel_mods(server_dir):
             return True
         try:
             port = int(bedrock_port)
@@ -1494,8 +1500,8 @@ class PlayitManager(EventEmitter):
         except Exception:
             return False
 
-    def configure_floodgate_mod(self, server_dir: str) -> bool:
-        if self._is_bedrock_install(server_dir):
+    def configure_floodgate_mod(self, server_dir: Any) -> bool:
+        if self._has_no_tunnel_mods(server_dir):
             return True
         config_dir = Path(server_dir) / "config" / "Geyser-Fabric"
         config_file = config_dir / "config.yml"
@@ -1542,12 +1548,12 @@ class PlayitManager(EventEmitter):
 
     def configure_voicechat_mod(
         self,
-        server_dir: str,
+        server_dir: Any,
         server_id: str,
         endpoint: str = "",
         voicechat_port: int = 0,
     ) -> bool:
-        if self._is_bedrock_install(server_dir):
+        if self._has_no_tunnel_mods(server_dir):
             return True
 
         domain, remote_port = _split_endpoint(endpoint)

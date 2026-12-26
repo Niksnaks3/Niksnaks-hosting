@@ -1182,16 +1182,16 @@ class PlayitMixin:
 
         playit = self._server_manager.playit_manager
         if project_id == "geyser":
-            playit.configure_geyser_mod(str(self._server_info.server_dir))
+            playit.configure_geyser_mod(self._server_info.server_dir)
         elif project_id == "floodgate":
-            playit.configure_floodgate_mod(str(self._server_info.server_dir))
+            playit.configure_floodgate_mod(self._server_info.server_dir)
         elif project_id == "simple-voice-chat":
             from niksnaks_hosting.shared.backend.playit_config import load_playit_config
 
             vc_cfg = load_playit_config(self._server_info.server_dir)
             vc_port = int(vc_cfg.get("voicechat_port", 24454))
             playit.configure_voicechat_mod(
-                str(self._server_info.server_dir),
+                self._server_info.server_dir,
                 self._server_info.id,
                 endpoint=str(vc_cfg.get("voicechat_endpoint", "")).strip(),
                 voicechat_port=vc_port,
