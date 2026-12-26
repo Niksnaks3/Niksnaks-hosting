@@ -18,7 +18,6 @@ niksnaks_hosting/gtk_ui/views/connect/mixins/playit_mixin.py
 niksnaks_hosting/gtk_ui/views/files/main_view.py
 niksnaks_hosting/gtk_ui/views/files/mixins/backups_mixin.py
 niksnaks_hosting/gtk_ui/views/files/mixins/mods_mixin.py
-niksnaks_hosting/gtk_ui/views/files/mixins/players_mixin.py
 niksnaks_hosting/gtk_ui/views/files/mixins/worlds_mixin.py
 niksnaks_hosting/gtk_ui/views/files/mixins/modrinth_mixin.py
 niksnaks_hosting/gtk_ui/views/files/mixins/curseforge_mixin.py

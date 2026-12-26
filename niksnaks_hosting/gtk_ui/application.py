@@ -163,7 +163,6 @@ class NiksnaksHostingApplication(Adw.Application):
                     server_manager=self._server_manager,
                     application=self,
                 )
-            self._window.restore_from_background()
             self._start_updater()
             return
 
@@ -173,7 +172,6 @@ class NiksnaksHostingApplication(Adw.Application):
                 application=self,
             )
 
-        self._window.restore_from_background()
         self._window.present()
         self._start_updater()
 

@@ -88,7 +88,6 @@ class PlayitManager(EventEmitter):
     class Tunnel:
         def __init__(self, parent: PlayitManager, tunnel_data: dict):
             self._parent = parent
-            self._cost = int(tunnel_data.get("port_count", 1) or 1)
 
             self.id = str(tunnel_data.get("id", ""))
             self.name = str(tunnel_data.get("name", ""))
@@ -96,7 +95,6 @@ class PlayitManager(EventEmitter):
             self.protocol = tunnel_data.get("port_type") or "tcp"
             self.status = str((tunnel_data.get("alloc") or {}).get("status", "pending"))
 
-            self.region = ""
             self.port: int | None = None
             self.host = ""
             self.domain = ""
@@ -109,7 +107,6 @@ class PlayitManager(EventEmitter):
                 return
 
             alloc = (tunnel_data.get("alloc") or {}).get("data") or {}
-            self.region = str(alloc.get("region", ""))
 
             try:
                 origin = (tunnel_data.get("origin") or {}).get("data") or {}
@@ -160,12 +157,9 @@ class PlayitManager(EventEmitter):
         self._read_thread: threading.Thread | None = None
         self._watch_thread: threading.Thread | None = None
 
-        self._git_base = "https://github.com/playit-cloud/playit-agent/releases"
         self._api_base = "https://api.playit.gg"
-        self._web_base = "https://playit.gg"
         self._link_worker_url = "https://playit.auto-mcs.com/link"
 
-        self.provider = "playit"
         self.directory = DATA_DIR / "playit"
         self.toml_path = self.directory / "playit.toml"
         self.tunnel_cache = self.TunnelCacheHelper(self.directory)
@@ -173,10 +167,7 @@ class PlayitManager(EventEmitter):
 
         self.session = requests.Session()
         self.agent_name = f"niksnaks-hosting ({platform.node()})"
-        self.agent_web_url = ""
         self.max_tunnels = 4
-        self.tcp_limit = 4
-        self.udp_limit = 4
         self.tunnels: dict[str, list[PlayitManager.Tunnel]] = {
             "tcp": [],
             "udp": [],
@@ -659,7 +650,6 @@ class PlayitManager(EventEmitter):
                 self._last_error = _("agents/rundata did not include agent_id")
                 return False
 
-            self.agent_web_url = f"{self._web_base}/account/agents/{self._agent_id}"
             self._proto_register()
             self._retrieve_tunnels()
             self.initialized = True
@@ -697,11 +687,6 @@ class PlayitManager(EventEmitter):
             return self.tunnels
 
         tcp_alloc = payload.get("tcp_alloc") or {}
-        udp_alloc = payload.get("udp_alloc") or {}
-        if "allowed" in tcp_alloc:
-            self.tcp_limit = max(1, int(tcp_alloc["allowed"]))
-        if "allowed" in udp_alloc:
-            self.udp_limit = max(1, int(udp_alloc["allowed"]))
         self.max_tunnels = max(1, int(tcp_alloc.get("allowed", self.max_tunnels)))
 
         for tunnel_data in tunnel_items:
@@ -1042,7 +1027,6 @@ class PlayitManager(EventEmitter):
         if not ok:
             return False, msg, ""
 
-        tunnel_type_override: str | None = None
         if tunnel_kind == "voicechat":
             port = voicechat_port if 1024 <= voicechat_port <= 65535 else 24454
             tunnel_label = "voicechat"
@@ -1062,7 +1046,6 @@ class PlayitManager(EventEmitter):
                 protocol=protocol,
                 ensure=True,
                 label=tunnel_label,
-                tunnel_type=tunnel_type_override,
             )
         except Exception as e:
             return False, str(e), ""

@@ -41,7 +41,6 @@ class ModrinthMixin:
         self._modrinth_nav.connect("popped", lambda _nav, _page: self._refresh_modrinth_rows_install_state())
 
         outer_page = Adw.NavigationPage(title=_("Modrinth"), child=self._modrinth_nav)
-        self._modrinth_page = outer_page
         if self._push_fullscreen_page_cb:
             if self._modrinth_header:
                 self._modrinth_header.set_show_end_title_buttons(True)

@@ -1285,6 +1285,3 @@ class PropertiesView(Gtk.Box):
             self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
 
         self._banner.set_revealed(running)
-
-    def focus_save_button(self):
-        return

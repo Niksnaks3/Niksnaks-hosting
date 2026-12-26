@@ -230,7 +230,6 @@ class CurseForgeMixin:
         self._curseforge_nav.push(search_page)
 
         outer_page = Adw.NavigationPage(title=title, child=self._curseforge_nav)
-        self._curseforge_page = outer_page
         if self._push_fullscreen_page_cb:
             if self._curseforge_header:
                 self._curseforge_header.set_show_end_title_buttons(True)
@@ -341,7 +340,6 @@ class CurseForgeMixin:
         filter_popover.set_child(popover_content)
 
         results = Gtk.ListBox()
-        self._curseforge_results_list = results
         results.set_selection_mode(Gtk.SelectionMode.NONE)
         results.add_css_class("mod-results-list")
         results.set_vexpand(True)

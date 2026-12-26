@@ -16,8 +16,6 @@ from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.shared.utils.net import make_ssl_context
 
-PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
-
 _SSL_CONTEXT = make_ssl_context()
 
 

@@ -25,11 +25,11 @@ from niksnaks_hosting.shared.utils.deletion import (
     unregister_pending_deletion,
 )
 
-from .mixins import BackupsMixin, CurseForgeMixin, ModrinthMixin, ModsMixin, PlayersMixin, WorldsMixin
+from .mixins import BackupsMixin, CurseForgeMixin, ModrinthMixin, ModsMixin, WorldsMixin
 from .utils import _format_size, _is_descendant_of, _open_path, _open_uri, _world_dimension_dirs, _world_dirs
 
 
-class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, CurseForgeMixin, WorldsMixin):
+class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin, WorldsMixin):
     def __init__(self):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.set_hexpand(True)
@@ -37,9 +37,7 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, C
         self._server_manager: ServerManager | None = None
         self._root_page: Adw.NavigationPage | None = None
         self._push_fullscreen_page_cb = None
-        self._modrinth_page = None
         self._modrinth_header = None
-        self._curseforge_page = None
         self._curseforge_header = None
         self._curseforge_row: Adw.ActionRow | None = None
         self._neoforge_row: Adw.ActionRow | None = None
@@ -54,7 +52,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, C
         self._modpack_version_enrich_busy = False
         self._active_mod_operation_tokens: dict[str, str] = {}
         self._mod_operation_lock = threading.Lock()
-        self._players_group: Adw.PreferencesGroup | None = None
         self._world_rows: list[Gtk.Widget] = []
         self._mod_rows: list[Gtk.Widget] = []
         self._datapack_rows: list[Gtk.Widget] = []
@@ -70,13 +67,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, C
         self._backup_rows: list[Gtk.Widget] = []
         self._backup_busy = False
         self._create_backup_row: Adw.ActionRow | None = None
-        self._backup_spinner: Gtk.Spinner | None = None
-
-        self._players_name_row: Adw.EntryRow | None = None
-        self._whitelist_group: Adw.PreferencesGroup | None = None
-        self._banned_group: Adw.PreferencesGroup | None = None
-        self._whitelist_rows: list[Gtk.Widget] = []
-        self._banned_rows: list[Gtk.Widget] = []
 
         self._nav = Adw.NavigationView()
         self._nav.set_vexpand(True)
@@ -176,8 +166,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, C
         self._mods_group.add(disabled_expander)
 
         page.add(self._mods_group)
-
-        self._players_group = Adw.PreferencesGroup(title=_("Players"))
 
         scroll.set_child(page)
         return scroll

@@ -101,7 +101,6 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
         else:
             self._content_stack.set_visible_child_name("welcome")
 
-        server_manager.connect("server-added", self._on_server_added)
         server_manager.connect("server-removed", self._on_server_removed)
         server_manager.connect("daily-task-done", self._on_daily_task_done)
 
@@ -252,9 +251,6 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
             if self._split_view.get_collapsed():
                 self._split_view.set_show_sidebar(False)
 
-    def _on_server_added(self, manager, server_id):
-        pass
-
     def _on_server_removed(self, manager, server_id):
         if self._current_server_id == server_id or not self._server_manager.servers:
             self._current_server_id = None
@@ -267,9 +263,6 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
             self.show_toast(_("{}: daily task done ({})").format(name, message))
         else:
             self.show_toast(_("{}: daily task failed: {}").format(name, message))
-
-    def restore_from_background(self):
-        return
 
     def shutdown_background(self):
         if self._status_poll_id:

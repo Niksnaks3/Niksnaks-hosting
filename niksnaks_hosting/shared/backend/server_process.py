@@ -281,7 +281,6 @@ class ServerProcess(EventEmitter):
         self._process: subprocess.Popen | None = None
         self._status = ServerStatus.STOPPED
         self._stdout_thread: threading.Thread | None = None
-        self._stderr_thread: threading.Thread | None = None
         self._pid: int | None = None
         self._memory_limit_job = None
         # Bounded by the deque itself: dropping the oldest line is then O(1) rather than

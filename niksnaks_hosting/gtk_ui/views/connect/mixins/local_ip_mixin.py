@@ -11,9 +11,6 @@ from gi.repository import Adw, Gdk, Gtk
 
 from niksnaks_hosting.shared.utils.constants import DEFAULT_SERVER_PORT, is_bedrock
 
-PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
-
-
 
 class LocalIpMixin:
     def _make_local_network_group(self) -> Adw.PreferencesGroup:

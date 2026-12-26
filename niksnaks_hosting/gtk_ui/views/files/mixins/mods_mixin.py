@@ -172,9 +172,6 @@ class ModsMixin:
     def _read_individual_mod_state(self) -> dict:
         return self._mod_state().read_mods()
 
-    def _write_individual_mod_state(self, state: dict) -> bool:
-        return self._mod_state().write_mods(state)
-
     def _record_individual_mod_install(
         self,
         project_id: str,

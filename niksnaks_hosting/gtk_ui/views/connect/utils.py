@@ -4,24 +4,8 @@ import subprocess
 import sys
 import webbrowser
 
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-gi.require_version("Gdk", "4.0")
-from gi.repository import Gtk
-
 from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwargs
 
-PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
-
-def _is_descendant_of(widget: Gtk.Widget, ancestor: Gtk.Widget) -> bool:
-    current = widget
-    while current is not None:
-        if current is ancestor:
-            return True
-        current = current.get_parent()
-    return False
 
 def _open_uri(uri: str) -> bool:
     try:
