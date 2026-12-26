@@ -583,9 +583,12 @@ class PropertiesView(Gtk.Box):
             self._show_bedrock_update_dialog()
             return
 
+        # The server to update. Escape closes the dialog, also while an update runs, and
+        # another server can be on screen by the time that is done.
+        info = self._server_info
         download_manager = self._server_manager.download_manager
-        loader_type = self._server_info.loader_type
-        installed_loader_version = self._server_info.loader_version
+        loader_type = info.loader_type
+        installed_loader_version = info.loader_version
 
         dialog = Adw.Dialog()
         dialog.set_title(_("Update Version"))
@@ -781,7 +784,7 @@ class PropertiesView(Gtk.Box):
             games = download_manager.fetch_game_versions_for_loader(loader_type)
 
             def loaded():
-                current_mc = self._server_info.mc_version
+                current_mc = info.mc_version
                 next_games = [v for v in games if is_version_after(v, current_mc)]
                 mc_values.clear()
                 mc_values.extend(next_games)
@@ -814,8 +817,6 @@ class PropertiesView(Gtk.Box):
             loading_spinner.start()
             loading_row.add_suffix(loading_spinner)
             add_review_row(loading_row)
-
-            info = self._server_info
 
             def worker():
                 plan = component_updates.scan(info, selected_mc["value"])
@@ -866,7 +867,7 @@ class PropertiesView(Gtk.Box):
             if not mc_version or not loader_version:
                 show_mod_review()
                 return
-            server_id = self._server_info.id
+            server_id = info.id
             if not self._server_manager.try_begin_mod_operation(server_id):
                 self._show_toast(_("Something else is running on this server. Try again when it is done."), timeout=5)
                 return
@@ -895,7 +896,7 @@ class PropertiesView(Gtk.Box):
                         loader_version,
                         progress_callback=progress,
                         compatibility_plan=compatibility_plan,
-                        loader_type=self._server_info.loader_type,
+                        loader_type=info.loader_type,
                     )
                 except Exception as e:
                     ok, msg = False, str(e)
@@ -904,11 +905,10 @@ class PropertiesView(Gtk.Box):
 
                 def done():
                     if ok:
-                        self._server_info.mc_version = mc_version
-                        self._server_info.loader_version = loader_version
-                        loader_display = get_loader_display_name(self._server_info.loader_type)
-                        self._version_row.set_subtitle(f"{loader_display} · {mc_version} ({loader_version})")
-                        self._refresh_upgrade_button()
+                        if self._server_info is info:
+                            loader_display = get_loader_display_name(info.loader_type)
+                            self._version_row.set_subtitle(f"{loader_display} · {mc_version} ({loader_version})")
+                            self._refresh_upgrade_button()
                         self._show_toast(msg, timeout=4)
                         dialog.close()
                     else:
@@ -1060,10 +1060,11 @@ class PropertiesView(Gtk.Box):
 
                 def done():
                     if ok:
-                        self._version_row.set_subtitle(
-                            f"{get_edition_display_name(server_info.edition)} · {option.version}"
-                        )
-                        self._refresh_upgrade_button()
+                        if self._server_info is server_info:
+                            self._version_row.set_subtitle(
+                                f"{get_edition_display_name(server_info.edition)} · {option.version}"
+                            )
+                            self._refresh_upgrade_button()
                         self._show_toast(msg, timeout=4)
                         dialog.close()
                     else:
