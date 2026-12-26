@@ -1,7 +1,4 @@
-"""The Properties tab while a server's settings are still on their way.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -20,8 +17,6 @@ from tests.test_remote_worlds import RemoteServerInfo
 
 
 class SlowConfig(ConfigManager):
-    """server.properties on a host that answers when *answer* is set, or not at all."""
-
     def __init__(self, server_dir):
         super().__init__(server_dir)
         self.answer = threading.Event()
@@ -38,7 +33,6 @@ class SwitchToSlowServerTests(GtkCase):
     def setUp(self):
         from niksnaks_hosting.gtk_ui.views.properties_view import PropertiesView
 
-        # The fake host is known to this test only, so its server must not stay listed.
         self.addCleanup(CONFIG_FILE.unlink, missing_ok=True)
         self.manager = ServerManager()
         self.view = PropertiesView()
@@ -90,7 +84,7 @@ class SwitchToSlowServerTests(GtkCase):
     def test_an_edit_before_the_answer_does_not_save_the_other_server(self):
         self.show_remote()
         self.config.reachable = True
-        self.config.answer.set()  # the file can be read, but its values are not on screen yet
+        self.config.answer.set()
 
         self.view._ram_row.set_value(6144)
 

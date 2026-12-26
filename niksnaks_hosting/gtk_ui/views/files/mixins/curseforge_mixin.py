@@ -834,8 +834,6 @@ class CurseForgeMixin:
             self._alert(_("No server selected"), _("Select a server before installing a modpack."))
             return
 
-        # The server this install is for. Every step after this one is handed it, because
-        # another server can be on screen by then.
         info = self._server_info
         mc_version = info.mc_version
         loader = self._curseforge_loader()

@@ -1,7 +1,4 @@
-"""Restarting a server that runs on another computer.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -26,8 +23,6 @@ from tests.test_server_stop import wait_until
 
 
 class ClosedChannel:
-    """A console stream with nothing in it."""
-
     def recv_ready(self):
         return False
 
@@ -39,8 +34,6 @@ class ClosedChannel:
 
 
 class FakeService:
-    """The host's service manager: remembers what it was asked and whether the server is up."""
-
     def __init__(self) -> None:
         self.active = True
         self.reachable = True

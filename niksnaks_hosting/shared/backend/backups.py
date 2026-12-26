@@ -1,9 +1,3 @@
-"""Making backups of a server, finding them, and putting them back.
-
-The functions here do the work on disk. Whether a server may be touched right now, and
-building a new server out of a backup, is ServerManager's side of it.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -64,7 +58,6 @@ BACKUP_MAX_AGE_DAYS = 30
 # leave only the newest one, and nothing to go back to if that one is bad.
 BACKUPS_KEPT_PER_KIND = 3
 
-# Two backups finishing at once must not pick the same free name.
 _backup_name_lock = threading.Lock()
 
 
@@ -97,7 +90,6 @@ def backup_game_version(zip_path: Path) -> str:
 
 
 def list_full_backups(servers: Iterable[ServerInfo]) -> list[FullBackupOption]:
-    """Every full backup of these servers, newest first."""
     options: list[FullBackupOption] = []
 
     for info in servers:
@@ -169,9 +161,6 @@ def detect_backup_layout(staged: Path, source: ServerInfo | None) -> tuple[str, 
             return EDITION_JAVA, loader
 
     return EDITION_JAVA, source.loader_type if source else LOADER_FABRIC
-
-
-# -- making them ---------------------------------------------------------------------------
 
 
 def back_up_world(info: ServerInfo, auto: bool = False, progress_callback=None) -> tuple[bool, str]:
@@ -266,9 +255,6 @@ def delete_old_backups(info: ServerInfo) -> None:
                     path.unlink()
 
 
-# -- putting them back ---------------------------------------------------------------------
-
-
 def restore(info: ServerInfo, zip_path: Path, report: Report) -> None:
     """Put a backup back on disk, reporting (fraction, message) as it goes. Raises when it fails."""
     unpack = _restore_on_host if info.is_remote else _restore_here
@@ -276,8 +262,7 @@ def restore(info: ServerInfo, zip_path: Path, report: Report) -> None:
 
 
 def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Report) -> None:
-    """restore for a server on this computer.
-
+    """
     The work splits into reading the archive out to a staging folder and copying that
     into the server, and both halves are slow enough to be worth showing separately.
     """
@@ -346,7 +331,6 @@ def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Repor
 
 
 def _restore_on_host(info: ServerInfo, zip_path, is_full: bool, report: Report) -> None:
-    """restore for a server on a host, where the backup zip already is."""
     host = info.host
     root = info.server_dir
     sweep_host_leftovers(info)

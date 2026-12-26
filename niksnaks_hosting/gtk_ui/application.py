@@ -500,8 +500,7 @@ class NiksnaksHostingApplication(Adw.Application):
 
                 # Journaled before anything else: quitting inside the undo window --
                 # or crashing during the delete -- must not orphan the files, so the
-                # next launch inherits the promise to remove them. The journal holds
-                # paths on this computer only, so a server on a host goes without.
+                # next launch inherits the promise to remove them.
                 if not server_info.is_remote:
                     register_pending_deletion(server_dir)
                 self._server_manager.delete_server(server_id, delete_files=False)
@@ -528,7 +527,6 @@ class NiksnaksHostingApplication(Adw.Application):
                     def erase():
                         if self._server_manager.delete_server_files(server_info) or not server_info.is_remote:
                             return
-                        # Nothing tries again later for a host, so say what was left there.
                         text = _('The files of "{}" are still on {}').format(server_info.name, server_info.host.name)
                         GLib.idle_add(lambda: self._window.show_toast(text) and False)
 

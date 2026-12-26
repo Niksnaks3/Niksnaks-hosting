@@ -1,11 +1,9 @@
-"""What a Minecraft version change does to the mods, modpacks and datapacks of a server.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
 import json
+import shutil
 import unittest
 import uuid
 from pathlib import Path
@@ -38,8 +36,6 @@ def release(project: str, game: str, filename: str, loaders=("fabric",)) -> Modr
 
 
 class VersionUpdateTests(unittest.TestCase):
-    """A server on 1.21.1 where some projects have a release for 1.21.4 and some have not."""
-
     def setUp(self):
         self.manager = ServerManager()
         self.root = Path(mkdtemp())
@@ -210,6 +206,41 @@ class VersionUpdateTests(unittest.TestCase):
         self.assertEqual(delete(self.info.id, "nonsense"), (False, "Unknown disabled item type"))
         self.assertEqual(self.names(self.root / "mods_incompatible"), ["Stuck.jar", "bad-pack.jar"])
         self.assertEqual(ModState(self.root).read_incompatible()["mods"], [])
+
+    def test_a_mod_that_shares_its_file_name_with_an_updated_one_keeps_its_record(self):
+        ModState(self.root).record_mod("STUCK", "Stuck", "v1", "good-old.jar", "1")
+
+        component_updates.update_compatible(self.info, NEW, self.scan())
+
+        self.assertIn("STUCK", ModState(self.root).read_mods()["mods"])
+
+    def test_a_dependency_the_updated_modpack_brings_along_is_left_to_it(self):
+        def install_modpack(_version_id, root):
+            (root / "mods" / "lib-new.jar").write_text("from the pack")
+            return SimpleNamespace(managed_mod_files=["lib-new.jar"])
+
+        plan = self.scan()
+        plan["compatible"]["mods"] = [e for e in plan["compatible"]["mods"] if e["project_id"] == "GOOD"]
+        with mock.patch.object(modrinth_client, "install_modpack", install_modpack):
+            component_updates.update_compatible(self.info, NEW, plan)
+
+        self.assertEqual((self.mods / "lib-new.jar").read_text(), "from the pack")
+
+    def test_mods_moved_aside_stay_on_record_when_a_later_file_cannot_be_moved(self):
+        move = shutil.move
+
+        def move_mods_only(source, target):
+            if source.endswith(".zip"):
+                raise OSError("in use")
+            return move(source, target)
+
+        with mock.patch.object(component_updates.shutil, "move", move_mods_only), self.assertRaises(OSError):
+            component_updates.move_incompatible_aside(self.info, self.scan())
+
+        state = ModState(self.root)
+        self.assertNotIn("STUCK", state.read_mods()["mods"])
+        self.assertNotIn("BADPACK", state.read_modpacks()["installed_projects"])
+        self.assertIn("DPSTUCK", state.read_datapacks()["datapacks"])
 
     def test_a_second_update_adds_to_what_was_moved_aside(self):
         component_updates.move_incompatible_aside(self.info, self.scan())

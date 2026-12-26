@@ -1,10 +1,4 @@
-"""Tunnel mods are configured for servers on this computer only.
-
-Playit runs here and cannot reach a server on a host. Writing a mod's settings for one
-used to create the host's folder on this computer.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -26,8 +20,6 @@ class RemoteTunnelConfigTests(unittest.TestCase):
     def setUp(self):
         self.manager = ServerManager()
         self.tmp = Path(mkdtemp())
-        # The same path means a folder on the host, and would mean this one if it were
-        # taken for a local path.
         self.local_twin = self.tmp / "srv" / "pack"
         self.info = RemoteServerInfo(
             {"id": str(uuid.uuid4()), "name": "pack", "path": str(self.local_twin), "host_id": "h"}

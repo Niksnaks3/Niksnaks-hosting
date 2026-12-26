@@ -701,7 +701,6 @@ class ModrinthMixin:
     ) -> None:
         from niksnaks_hosting.shared.backend import modrinth_client
 
-        # The server this install is for. Another one can be on screen before it is done.
         info = self._server_info
         root = self._server_dir()
         state = mod_installer.ModState(root)

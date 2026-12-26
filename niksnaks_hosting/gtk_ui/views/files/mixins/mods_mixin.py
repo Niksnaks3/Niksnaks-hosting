@@ -22,7 +22,6 @@ from ..utils import _format_size, _open_uri
 
 class ModsMixin:
     def _begin_mod_operation(self, info: ServerInfo | None = None) -> str | None:
-        """Claim a server, the one on screen unless *info* names another."""
         info = info or self._server_info
         if not info or not self._server_manager:
             return None
@@ -48,7 +47,6 @@ class ModsMixin:
         return ModState(self._server_dir())
 
     def _datapacks_dir(self, root: Any = None) -> Path | None:
-        """The datapacks folder of the server in *root*, or of the one on screen."""
         root = root or self._server_dir()
         if not root:
             return None
@@ -197,7 +195,6 @@ class ModsMixin:
             return
 
         self._modpack_version_enrich_busy = True
-        # Of the server on screen now. Another one can be by the time Modrinth answers.
         state = self._mod_state()
 
         def worker():
@@ -429,7 +426,6 @@ class ModsMixin:
             return
 
         self._mods_update_busy = True
-        # The server to check. Another one can be on screen by the time Modrinth answers.
         info = self._server_info
         state = ModState(info.server_dir)
         loader = normalize_loader(info.loader_type)
@@ -839,7 +835,6 @@ class ModsMixin:
             return
 
         dependents = self._dependency_dependents(name)
-        # Forgetting it waits for the undo time to run out, on the server it was on.
         state = self._mod_state()
 
         def do_delete():

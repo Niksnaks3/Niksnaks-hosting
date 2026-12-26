@@ -41,8 +41,6 @@ class PropertiesView(Gtk.Box):
         self.set_hexpand(True)
         self.set_vexpand(True)
         self._config: ConfigManager | None = None
-        # The config whose values the fields hold. Behind _config while a server on
-        # another computer has not answered yet, and until then nothing may be saved.
         self._shown_config: ConfigManager | None = None
         self._server_manager: ServerManager | None = None
         self._server_info: ServerInfo | None = None
@@ -603,8 +601,7 @@ class PropertiesView(Gtk.Box):
 
         Off the main thread for a server on another computer, and never at the cost of
         the page: a machine that is not answering leaves the fields as they were rather
-        than blanking every one of them. Fields that still hold another server's values
-        stay locked until this one has answered.
+        than blanking every one of them.
         """
         if not config:
             return
@@ -633,7 +630,6 @@ class PropertiesView(Gtk.Box):
             widget.set_sensitive(sensitive)
 
     def _populate_server_record(self) -> None:
-        """Show what this app keeps about the server itself, which needs no answer from its host."""
         self._suppress_changes = True
 
         if self._ram_row and self._server_info:

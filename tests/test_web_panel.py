@@ -356,7 +356,6 @@ class RouteTests(unittest.TestCase):
             self.assertEqual((job["state"], job["message"]), ("failed", "That version does not exist on Modrinth"))
         mods = self.call("GET", f"/api/servers/{self.mine.id}/mods")[1]
         self.assertIn("One", [mod["title"] for mod in mods])
-        # The other tests share this server.
         self.assertEqual(self.call("DELETE", f"/api/servers/{self.mine.id}/mods/one.jar")[0], 200)
 
     def test_a_backup_that_fails_says_why(self):

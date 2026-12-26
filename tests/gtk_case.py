@@ -1,9 +1,3 @@
-"""What the tests of gtk_ui/ share.
-
-They are skipped where GTK or a display is missing, except when REQUIRE_GTK is set: CI
-sets it, so that a broken install there fails instead of testing nothing.
-"""
-
 from __future__ import annotations
 
 import os
@@ -31,10 +25,7 @@ if os.environ.get("REQUIRE_GTK") and not HAVE_GTK:
 
 @unittest.skipUnless(HAVE_GTK, "needs GTK 4, libadwaita and a display")
 class GtkCase(unittest.TestCase):
-    """Real widgets, never shown on screen."""
-
     def run_main_loop_until(self, condition, seconds: float = 5.0) -> bool:
-        """Let GLib.idle_add callbacks and timers run until *condition* holds."""
         context = GLib.MainContext.default()
         deadline = time.monotonic() + seconds
         while not condition():
@@ -46,9 +37,7 @@ class GtkCase(unittest.TestCase):
         return True
 
 
-class YesDialog:
-    """Stands in for Adw.AlertDialog: whoever opens it gets the answer *response* at once."""
-
+class AnsweringDialog:
     response = ""
 
     def connect(self, _signal, callback) -> None:

@@ -1,7 +1,4 @@
-"""Deleting playit tunnels, against a stand-in for playit's API.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -87,5 +84,4 @@ class DeleteTunnelTests(unittest.TestCase):
 
     def test_a_missing_tunnel_is_reported(self):
         self.tunnels = []
-        # The Connect tab looks for this text to tell "missing" from "failed".
         self.assertEqual(self.playit.delete_java_tunnel(self.server_dir), (False, "No java tunnel found"))

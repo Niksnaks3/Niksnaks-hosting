@@ -1,9 +1,4 @@
-"""Switching to another server while a job for the first one is still running.
-
-Whatever the job writes when it finishes has to land on the server it was started for.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -21,7 +16,7 @@ from niksnaks_hosting.shared.backend.modrinth_client import ModrinthVersion
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config, save_playit_config
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
 from tests.fake_host import FakeHost
-from tests.gtk_case import GtkCase, YesDialog
+from tests.gtk_case import AnsweringDialog, GtkCase
 from tests.test_remote_worlds import RemoteServerInfo
 
 
@@ -36,7 +31,6 @@ class SwitchCase(GtkCase):
         self.manager = ServerManager()
         self.tmp = Path(mkdtemp())
         self.a, self.b = (self.local_server(name) for name in ("a", "b"))
-        # Held back until the test has switched servers.
         self.go = threading.Event()
         self.addCleanup(self.go.set)
 
@@ -54,8 +48,6 @@ class SwitchCase(GtkCase):
         self.addCleanup(patcher.stop)
 
     def after_switch(self, answer):
-        """A slow call: returns *answer* once the test has moved on to the other server."""
-
         def call(*_args, **_kwargs):
             self.go.wait(5)
             return answer
@@ -63,7 +55,7 @@ class SwitchCase(GtkCase):
         return call
 
     def answer_dialogs(self, module, response: str) -> None:
-        self.patch(module.Adw, "AlertDialog", type("Answer", (YesDialog,), {"response": response}))
+        self.patch(module.Adw, "AlertDialog", type("Answer", (AnsweringDialog,), {"response": response}))
 
     def no_operation_left(self) -> bool:
         return not any(self.manager.is_mod_operation_active(info.id) for info in (self.a, self.b))
@@ -224,8 +216,6 @@ class FilesTabTests(SwitchCase):
 
 
 class UndoTests(SwitchCase):
-    """What a deleted file's undo time running out does, after a switch."""
-
     def setUp(self):
         super().setUp()
         from niksnaks_hosting.gtk_ui.views.files import main_view
@@ -375,7 +365,6 @@ class ConnectTabTests(SwitchCase):
         self.playit._active_server_ids[other.id] = {"endpoint": "old.playit.gg:1", "tunnel_id": "t"}
         self.view.set_server(self.a, self.manager)
 
-        # What a finished tunnel job does with its result.
         self.view._propagate_tunnel_endpoint(self.a.id, "java_endpoint", 25001, "new.playit.gg:1")
 
         self.assertEqual(self.endpoints(other), {"java_endpoint": "new.playit.gg:1"})
@@ -392,7 +381,6 @@ class RemotePollTests(SwitchCase):
         view = FilesView()
         view._server_manager = self.manager
         view._server_info = RemoteServerInfo({"id": "r", "name": "r", "path": "/srv/r", "host_id": "h"})
-        # No fake host behind it: any read would raise.
         with mock.patch.object(ModState, "read_incompatible", side_effect=AssertionError("asked the host")) as read:
             self.assertEqual(view._build_disabled_snapshot(), ())
         read.assert_not_called()

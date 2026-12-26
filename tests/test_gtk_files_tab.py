@@ -1,7 +1,4 @@
-"""What the Files tab lists for a server.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -94,7 +91,6 @@ class FilesTabListsTests(GtkCase):
 
     def test_a_missing_folder_says_so(self):
         self.show()
-        # The backups row makes the folder when it is asked for, so it is not asked here.
         self.view._refresh_backups_row_subtitle = lambda: None
         shutil.rmtree(self.root)
         self.view._rebuild_lists()

@@ -78,6 +78,16 @@ class Job:
         self.message = ""
         self.finished_at = 0.0
 
+    def report(self, fraction: float, detail: str) -> None:
+        self.fraction, self.message = float(fraction), str(detail)
+
+    def finish(self, ok: bool, message: str) -> None:
+        self.message = message
+        if ok:
+            self.fraction = 1.0
+        self.finished_at = time.time()
+        self.state = "done" if ok else "failed"
+
     def to_dict(self) -> dict:
         return {"id": self.id, "state": self.state, "fraction": self.fraction, "message": self.message}
 
@@ -289,30 +299,17 @@ class PanelHandler(BaseHTTPRequestHandler):
             raise HttpError(409, running_message)
 
     def _start_job(self, info, kind: str, work: Callable[[Callable[[float, str], None]], tuple[bool, str]]) -> None:
-        """Run *work* in the background and answer with the id of the job to poll.
-
-        For a server _claim has taken; it is handed back when the work is over. *work*
-        gets a function to report its progress with, and returns whether it went well
-        and what to tell the user. An exception counts as a failure.
-        """
         manager = self.panel.manager
         job = self.panel.new_job()
 
-        def progress(fraction: float, detail: str) -> None:
-            job.fraction, job.message = float(fraction), str(detail)
-
         def worker() -> None:
             try:
-                ok, job.message = work(progress)
-                if ok:
-                    job.fraction = 1.0
+                ok, message = work(job.report)
             except Exception as exc:
-                ok, job.message = False, str(exc)
+                ok, message = False, str(exc)
             finally:
                 manager.end_mod_operation(info.id)
-            job.finished_at = time.time()
-            # Last, because the browser stops looking once it sees this.
-            job.state = "done" if ok else "failed"
+            job.finish(ok, message)
 
         threading.Thread(target=worker, daemon=True, name=f"web-{kind}-{job.id[:8]}").start()
         self._json({"job_id": job.id}, 202)

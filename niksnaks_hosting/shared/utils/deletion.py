@@ -25,6 +25,7 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from niksnaks_hosting.shared.remote.paths import is_remote
 from niksnaks_hosting.shared.utils.constants import DATA_DIR
 
 PENDING_DELETIONS_FILE = DATA_DIR / "pending-deletions.json"
@@ -143,9 +144,9 @@ def _store_journal(entries: list[str]) -> None:
 
 def register_pending_deletion(path: Path | str) -> None:
     """Promise that *path* will be deleted, surviving a quit or crash in between."""
-    # fspath rather than str: it refuses a RemotePath, whose text would name a folder on
-    # this computer when the journal is replayed.
-    entry = os.path.abspath(os.fspath(path))
+    if is_remote(path):
+        raise TypeError("only folders on this computer can be registered for deletion")
+    entry = os.path.abspath(str(path))
     with _journal_lock:
         entries = _load_journal()
         if not any(_canonical(e) == _canonical(entry) for e in entries):

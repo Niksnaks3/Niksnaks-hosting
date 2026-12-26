@@ -42,7 +42,6 @@ class ConcurrentSaveTests(unittest.TestCase):
             info = ServerInfo({"id": str(uuid.uuid4()), "name": f"Server {i}" + " padding" * 200})
             manager._servers[info.id] = info
             ids.add(info.id)
-        # Another test can have left a list of its own, which is not what is read here.
         manager._save()
 
         failed_saves: list[str] = []

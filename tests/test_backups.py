@@ -1,7 +1,4 @@
-"""Making backups, keeping the right ones, and what can be built from them.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -85,7 +82,6 @@ class MakingBackupsTests(BackupCase):
 
         left = sorted(p.name for p in self.backups.iterdir() if "20250101" in p.name)
         gone_after = {kind: [n[-6:-4] for n in left if f"hosting-{kind}-2" in n] for kind in ("backup", "auto-backup")}
-        # The new world backup is one of its kind's three.
         self.assertEqual(gone_after, {"backup": ["40", "41"], "auto-backup": ["40", "41", "42"]})
         self.assertEqual(len([n for n in left if "full-backup" in n]), 3)
         self.assertTrue((self.backups / "mine.zip").exists())

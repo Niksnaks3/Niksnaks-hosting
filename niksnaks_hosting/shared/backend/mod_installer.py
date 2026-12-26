@@ -2,10 +2,7 @@
 
 The server folder carries a few small JSON files next to ``mods/`` that remember
 where each jar came from -- which Modrinth project and version, which modpack put it
-there, and which other mod asked for it as a dependency. Everything that reads or
-writes them goes through ModState, so a mod installed from the Files tab shows up
-with its name and version in the web panel, and neither leaves a dependency behind
-that nothing needs any more.
+there, and which other mod asked for it as a dependency.
 
 Every path goes through the server directory it is given (a Path here, a RemotePath
 for a server on another machine), never through open(), so it all works over SFTP.
@@ -27,10 +24,7 @@ MOD_STATE_FILE = ".niksnaks-hosting-mod-installs.json"
 MODPACK_STATE_FILE = ".niksnaks-hosting-modpacks.json"
 DATAPACK_STATE_FILE = ".niksnaks-hosting-datapack-installs.json"
 DEPENDENCY_STATE_FILE = ".niksnaks-hosting-mod-dependencies.json"
-# CurseForge ids are plain numbers and its files have no Modrinth counterpart, so its
-# packs are kept apart from the Modrinth ones that a version update looks up.
 CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
-# What a version update moved aside because it had no release for the new version.
 INCOMPATIBLE_STATE_FILE = ".niksnaks-hosting-incompatible-components.json"
 COMPONENT_KINDS = ("mods", "modpacks", "datapacks")
 
@@ -80,8 +74,6 @@ def _jar_names(names: Any) -> list[str]:
 
 
 class ModState:
-    """The bookkeeping files of one server folder. Every write says whether it worked."""
-
     def __init__(self, root: Any):
         self.root = root
 
@@ -206,8 +198,6 @@ class ModState:
                     names.append(label)
         return managed
 
-    # -- CurseForge modpacks -----------------------------------------------------------
-
     def read_curseforge_packs(self) -> dict[str, dict[str, Any]]:
         packs = _read_json(self._file(CURSEFORGE_STATE_FILE)).get("installed_packs")
         cleaned: dict[str, dict[str, Any]] = {}
@@ -226,8 +216,6 @@ class ModState:
         packs = self.read_curseforge_packs()
         packs.pop(str(mod_id), None)
         return _write_json(self._file(CURSEFORGE_STATE_FILE), {"installed_packs": packs})
-
-    # -- moved aside by a version update -----------------------------------------------
 
     def read_incompatible(self) -> dict[str, list[dict[str, str]]]:
         data = _read_json(self._file(INCOMPATIBLE_STATE_FILE))

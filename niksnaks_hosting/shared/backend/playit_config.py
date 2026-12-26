@@ -41,7 +41,6 @@ _cache_lock = threading.Lock()
 _config_cache: dict[str, tuple[int, dict]] = {}
 
 def _normalized(data: dict) -> dict:
-    """*data* with every setting present and of its own type."""
     cfg = dict(DEFAULT_PLAYIT_CONFIG)
     cfg.update(data)
     cfg["secret"] = str(cfg.get("secret", ""))

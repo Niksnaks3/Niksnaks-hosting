@@ -1289,7 +1289,6 @@ class ServerManager(EventEmitter):
     def delete_incompatible_component(
         self, server_id: str, kind: str, project_id: str = "", filename: str = ""
     ) -> tuple[bool, str]:
-        """Delete something a version update moved aside."""
         info = self._servers.get(server_id)
         if not info:
             return False, _("Server not found")
@@ -1356,8 +1355,7 @@ class ServerManager(EventEmitter):
     def delete_server_files(self, info: ServerInfo) -> bool:
         """Delete a server's folder on whichever machine it is, and say whether it is gone.
 
-        For a server delete_server has already taken off the list. Blocking; call it from
-        a worker thread.
+        Blocking; call it from a worker thread.
         """
         if not info.is_remote:
             return delete_registered(info.server_dir)
@@ -1568,9 +1566,8 @@ class ServerManager(EventEmitter):
     def get_existing_process(self, server_id: str) -> ServerProcess | None:
         return self._processes.get(server_id)
 
-    def server_id_of(self, process: ServerProcess) -> str:
-        """The id of the server *process* runs, or "" when it belongs to none here."""
-        return next((server_id for server_id, known in self._processes.items() if known is process), "")
+    def server_id_of(self, process: ServerProcess) -> str | None:
+        return next((server_id for server_id, known in self._processes.items() if known is process), None)
 
     def get_stats(self, server_id: str) -> ServerStats | None:
         """The one ServerStats for this server's process, made on first use."""
@@ -1918,7 +1915,6 @@ class ServerManager(EventEmitter):
         ).start()
 
     def _restart_and_wait(self, server_id: str) -> tuple[bool, str]:
-        """restart_server's work, for a caller already on a worker thread. Says why when it fails."""
         process = self.get_process(server_id)
         if not process:
             return False, _("Server not found.")
@@ -2065,7 +2061,6 @@ class ServerManager(EventEmitter):
         report(1.0, _("Closing"), "")
 
     def _why_files_are_busy(self, server_id: str) -> str:
-        """Why the files of a server cannot be changed right now, or "" when they can."""
         if not self.get_server(server_id):
             return _("Server not found")
         process = self._processes.get(server_id)
@@ -2075,17 +2070,16 @@ class ServerManager(EventEmitter):
         busy = self._why_files_are_busy(server_id)
         if busy:
             return False, busy
-        return self._announce(server_id, world_files.reset_world(self._servers[server_id], seed, level_type))
+        return self._announce_if_changed(server_id, world_files.reset_world(self._servers[server_id], seed, level_type))
 
     def import_world_folder(self, server_id: str, source: str | Path) -> tuple[bool, str]:
         """Import a world from a folder or from a .mcworld/.zip archive."""
         busy = self._why_files_are_busy(server_id)
         if busy:
             return False, busy
-        return self._announce(server_id, world_files.import_world(self._servers[server_id], source))
+        return self._announce_if_changed(server_id, world_files.import_world(self._servers[server_id], source))
 
-    def _announce(self, server_id: str, result: tuple[bool, str]) -> tuple[bool, str]:
-        """Tell the rest of the app that a server changed, if it did."""
+    def _announce_if_changed(self, server_id: str, result: tuple[bool, str]) -> tuple[bool, str]:
         if result[0]:
             self.emit_on_main_thread("server-changed", server_id)
         return result

@@ -314,7 +314,6 @@ class WindowsTaskService:
                         self._end_task()
                         return
                 except Exception:
-                    # Losing the link is not evidence the server is down. Ask again.
                     pass
                 time.sleep(2.0)
 
@@ -506,12 +505,7 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
 
     # ------------------------------------------------------------------- internals
     def _read_pids(self) -> tuple[int, int, str]:
-        """What the launcher wrote down: the wrapper, the JVM, and what the JVM is called.
-
-        Only a missing file means that nothing runs. When the host cannot be asked this
-        raises, because taking silence for an answer would report a server as stopped
-        every time the connection drops.
-        """
+        """What the launcher wrote down: the wrapper, the JVM, and what the JVM is called."""
         try:
             raw = self.host.path(self.pid_path).read_text(errors="replace")
         except FileNotFoundError:

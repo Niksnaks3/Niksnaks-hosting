@@ -1,5 +1,3 @@
-"""Which of two Minecraft, loader or Bedrock version numbers is the newer one."""
-
 from __future__ import annotations
 
 import re

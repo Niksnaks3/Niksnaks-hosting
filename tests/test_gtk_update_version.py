@@ -1,7 +1,4 @@
-"""The dialogs that change a server's Minecraft or Bedrock version, clicked through.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -37,7 +34,6 @@ class DialogCase(GtkCase):
         self.patch(self.view, "_show_toast", lambda text, **_kw: self.toasts.append(text))
         self.patch(Adw.Dialog, "present", lambda dialog, _parent: self.dialogs.append(dialog))
         self.patch(Adw.Dialog, "close", lambda dialog: self.closed.append(dialog) or True)
-        # Looking for newer versions in the background is not what is tested here.
         self.patch(self.view, "_refresh_upgrade_button", lambda: None)
 
     def run_main_loop_until(self, condition, seconds: float = 2.0) -> bool:
@@ -208,7 +204,6 @@ class JavaUpdateTests(DialogCase):
         self.assertIn("Something else is running", self.toasts[0])
 
     def test_an_update_that_ends_after_a_switch_leaves_the_other_server_alone(self):
-        # Escape closes the dialog, and the update goes on without it.
         other = self.add_server("b", mc_version="1.20.1", loader_type="fabric", loader_version="0.15.0")
         self.go.clear()
         self.click_when_ready("Next")

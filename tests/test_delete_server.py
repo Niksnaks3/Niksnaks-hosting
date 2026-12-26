@@ -1,7 +1,4 @@
-"""Deleting a server that lives on another computer.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -17,12 +14,11 @@ from niksnaks_hosting.shared.backend.server_manager import ServerManager
 from niksnaks_hosting.shared.remote.ssh_client import SshError
 from niksnaks_hosting.shared.utils.deletion import pending_deletions, register_pending_deletion
 from tests.fake_host import FakeHost
-from tests.gtk_case import GtkCase, YesDialog
+from tests.gtk_case import AnsweringDialog, GtkCase
 from tests.test_remote_worlds import RemoteServerInfo
 
 
 def remote_server(manager: ServerManager) -> tuple[RemoteServerInfo, Path]:
-    """A server on a fake host, and the folder that stands for it on the host's disk."""
     disk = Path(mkdtemp())
     folder = disk / "srv" / "pack"
     (folder / "world").mkdir(parents=True)
@@ -52,7 +48,6 @@ class DeleteFilesTests(unittest.TestCase):
         self.assertTrue(self.folder.exists())
 
     def test_a_folder_on_a_host_is_never_journaled_as_a_local_one(self):
-        # The journal is replayed against this computer's disk at the next launch.
         with self.assertRaises(TypeError):
             register_pending_deletion(self.info.server_dir)
         self.assertEqual(pending_deletions(), [])
@@ -77,8 +72,9 @@ class DeleteDialogTests(GtkCase):
     def delete(self) -> None:
         from gi.repository import GLib
 
+        says_delete = type("SaysDelete", (AnsweringDialog,), {"response": "delete"})
         with (
-            mock.patch.object(self.application.Adw, "AlertDialog", type("Yes", (YesDialog,), {"response": "delete"})),
+            mock.patch.object(self.application.Adw, "AlertDialog", says_delete),
             mock.patch.object(self.application.GLib, "timeout_add_seconds", lambda _s, call: self.timers.append(call)),
         ):
             self.application.NiksnaksHostingApplication._on_delete_server(

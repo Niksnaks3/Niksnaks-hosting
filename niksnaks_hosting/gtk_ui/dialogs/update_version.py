@@ -1,9 +1,3 @@
-"""The dialogs that move a server to another Minecraft or Bedrock version.
-
-Each is made for one server and stays with it. Escape closes a dialog, also while its
-update is running, and another server can be on screen by the time that is done.
-"""
-
 from __future__ import annotations
 
 import threading
@@ -33,7 +27,6 @@ from niksnaks_hosting.shared.utils.constants import (
 )
 from niksnaks_hosting.shared.utils.game_versions import is_version_after, is_version_at_least
 
-# Called with the server and the text for its version row once an update has worked.
 OnUpdated = Callable[[ServerInfo, str], None]
 
 
@@ -42,8 +35,6 @@ def _on_main_thread(callback: Callable, *args) -> None:
 
 
 class _UpdateDialog(Adw.Dialog):
-    """A cancel button, a button to go on, and an update that runs in the background."""
-
     def __init__(self, manager: ServerManager, info: ServerInfo, show_toast: Callable, on_updated: OnUpdated):
         super().__init__()
         self._manager = manager
@@ -69,7 +60,6 @@ class _UpdateDialog(Adw.Dialog):
         self._progress_bar.set_margin_top(12)
 
     def _start(self, update: Callable[[Callable], tuple[bool, str]], version_text: str) -> bool:
-        """Claim the server and run *update* on a thread. False when something else has it."""
         if not self._manager.try_begin_mod_operation(self._info.id):
             self._show_toast(_("Something else is running on this server. Try again when it is done."), timeout=5)
             return False
@@ -104,8 +94,6 @@ class _UpdateDialog(Adw.Dialog):
 
 
 class JavaUpdateDialog(_UpdateDialog):
-    """Choose a version, look at what happens to the mods, then update."""
-
     def __init__(self, manager: ServerManager, info: ServerInfo, show_toast: Callable, on_updated: OnUpdated):
         super().__init__(manager, info, show_toast, on_updated)
         self.set_title(_("Update Version"))
@@ -115,9 +103,7 @@ class JavaUpdateDialog(_UpdateDialog):
         self._mc_versions: list[str] = []
         self._loader_options: list[LoaderVersionOption] = []
         self._loader_options_for = ""
-        # Counts the lookups of loader versions, so that a late answer to an earlier one
-        # is not shown for the Minecraft version chosen since.
-        self._loader_lookup = 0
+        self._latest_loader_lookup = 0
         self._chosen_mc = ""
         self._chosen_loader = ""
         self._plan: component_updates.Plan = {}
@@ -134,8 +120,6 @@ class JavaUpdateDialog(_UpdateDialog):
         self._cancel_btn.connect("clicked", self._on_cancel)
         self._primary_btn.connect("clicked", self._on_primary)
         threading.Thread(target=self._fetch_mc_versions, daemon=True).start()
-
-    # -- pages -------------------------------------------------------------------------
 
     def _build_version_page(self) -> Gtk.Widget:
         group = Adw.PreferencesGroup(title=_("Runtime"))
@@ -183,8 +167,6 @@ class JavaUpdateDialog(_UpdateDialog):
         else:
             self._update()
 
-    # -- choosing a version ------------------------------------------------------------
-
     def _fetch_mc_versions(self) -> None:
         versions = self._manager.download_manager.fetch_game_versions_for_loader(self._info.loader_type)
         _on_main_thread(self._show_mc_versions, versions)
@@ -223,7 +205,7 @@ class JavaUpdateDialog(_UpdateDialog):
         if mc_version and mc_version == self._loader_options_for:
             return
         self._loader_options_for = mc_version
-        self._loader_lookup += 1
+        self._latest_loader_lookup += 1
         self._loader_options = []
         self._chosen_loader = ""
         self._primary_btn.set_sensitive(False)
@@ -232,7 +214,7 @@ class JavaUpdateDialog(_UpdateDialog):
             return
 
         set_loader_versions_loading(self._loader_row, mc_version)
-        lookup = self._loader_lookup
+        lookup = self._latest_loader_lookup
         self._manager.download_manager.fetch_compatible_loader_versions_async(
             self._info.loader_type,
             mc_version,
@@ -240,7 +222,7 @@ class JavaUpdateDialog(_UpdateDialog):
         )
 
     def _show_loader_versions(self, lookup: int, mc_version: str, options: list[LoaderVersionOption]) -> None:
-        if lookup != self._loader_lookup:
+        if lookup != self._latest_loader_lookup:
             return
         self._loader_options = self._newer_loaders(options)
         set_loader_versions(self._loader_row, self._loader_options, self._info.loader_type, mc_version)
@@ -256,8 +238,6 @@ class JavaUpdateDialog(_UpdateDialog):
 
     def _allow_next(self) -> None:
         self._primary_btn.set_sensitive(bool(self._mc_versions) and bool(self._loader_options))
-
-    # -- what happens to the mods ------------------------------------------------------
 
     def _review(self) -> None:
         self._chosen_mc = self._selected_mc_version()
@@ -315,8 +295,6 @@ class JavaUpdateDialog(_UpdateDialog):
             self._review_group.remove(row)
         self._review_rows.clear()
 
-    # -- the update itself -------------------------------------------------------------
-
     def _update(self) -> None:
         mc_version, loader_version = self._chosen_mc, self._chosen_loader
 
@@ -349,8 +327,6 @@ class JavaUpdateDialog(_UpdateDialog):
 
 
 class BedrockUpdateDialog(_UpdateDialog):
-    """Choose a version and update, or put back server files that cannot run here."""
-
     def __init__(self, manager: ServerManager, info: ServerInfo, show_toast: Callable, on_updated: OnUpdated):
         super().__init__(manager, info, show_toast, on_updated)
         self._repairing = manager.bedrock_runtime_missing(info.id)

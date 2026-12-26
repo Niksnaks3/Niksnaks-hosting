@@ -1,7 +1,4 @@
-"""A server's record: what is written to servers.json, and what is taken over from it.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 
@@ -12,7 +9,6 @@ import uuid
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
 from niksnaks_hosting.shared.utils.constants import CONFIG_FILE
 
-# Every field, with a value that is not its default.
 CHANGED = {
     "name": "Changed",
     "mc_version": "1.20.4",
@@ -47,7 +43,6 @@ class ServerRecordTests(unittest.TestCase):
     def test_the_example_covers_every_field(self):
         defaults = ServerInfo({"id": "x"}).to_dict()
 
-        # A host id would need that host to exist, so the server stays on this computer.
         self.assertEqual(set(CHANGED), set(defaults) - {"id", "host_id"})
         for field, value in CHANGED.items():
             self.assertNotEqual(defaults[field], value, field)
@@ -60,6 +55,5 @@ class ServerRecordTests(unittest.TestCase):
         CONFIG_FILE.write_text(json.dumps({"servers": [{"id": info.id, **CHANGED}]}))
 
         self.assertTrue(manager.absorb_external_changes())
-        # The same object: processes and rows on screen hold on to it.
         self.assertIs(manager.get_server(info.id), info)
         self.assertEqual({field: getattr(info, field) for field in CHANGED}, CHANGED)

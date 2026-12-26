@@ -92,18 +92,12 @@ class PlayitMixin:
         return save_playit_config(root, existing)
 
     def _save_tunnel_endpoint(self, info, endpoint_key: str, endpoint: str) -> None:
-        """Record a tunnel's address for the server it was made for.
-
-        Making one takes a while, and _cfg holds the settings of whichever server is on
-        screen when it is done.
-        """
         if self._server_info is info:
             self._save_server_config({endpoint_key: endpoint})
             return
         save_playit_config(info.server_dir, {**load_playit_config(info.server_dir), endpoint_key: endpoint})
 
     def _others_with_tunnel_on_port(self, server_id: str, endpoint_key: str, port: int) -> list:
-        """Every other server with a tunnel of this kind that points at the same port."""
         found = []
         for info in self._server_manager.servers:
             if info.id == server_id:
@@ -125,7 +119,6 @@ class PlayitMixin:
         return found
 
     def _propagate_tunnel_endpoint(self, server_id: str, endpoint_key: str, port: int, new_endpoint: str) -> None:
-        """Give the other servers whose tunnel is on the same port the new address too."""
         if not self._server_manager:
             return
         for info in self._others_with_tunnel_on_port(server_id, endpoint_key, port):

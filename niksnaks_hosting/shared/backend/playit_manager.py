@@ -203,7 +203,6 @@ class PlayitManager(EventEmitter):
         return info.get("endpoint", "") if info else ""
 
     def set_endpoint_for(self, server_id: str, endpoint: str) -> None:
-        """Change the address of a server whose tunnel is up. Does nothing for any other."""
         if server_id in self._active_server_ids:
             self._active_server_ids[server_id]["endpoint"] = endpoint
 
@@ -1082,10 +1081,6 @@ class PlayitManager(EventEmitter):
         return True, _("{} tunnel created on {} port {}").format(display_name, protocol.upper(), port), ""
 
     def _delete_tunnels(self, tunnels: list[Tunnel]) -> tuple[bool, set[str]]:
-        """Delete tunnels and clear them from the servers that use them.
-
-        Returns whether any went, and the ids of those that did.
-        """
         deleted_any = False
         deleted_hostnames: list[str] = []
         deleted_ids: set[str] = set()
@@ -1446,11 +1441,6 @@ class PlayitManager(EventEmitter):
 
     @staticmethod
     def _has_no_tunnel_mods(server_dir: Any) -> bool:
-        """Whether there is no Geyser, Floodgate or Voice Chat to configure for tunnels here.
-
-        They are Java mods, so not on a Bedrock server. And playit runs on this computer,
-        so it does not reach a server on another one.
-        """
         return is_remote(server_dir) or (Path(server_dir) / BEDROCK_SERVER_BINARY).is_file()
 
     def configure_geyser_mod(self, server_dir: Any, bedrock_port: int = 19132) -> bool:

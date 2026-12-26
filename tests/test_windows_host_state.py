@@ -1,7 +1,4 @@
-"""Asking a Windows host whether a server runs, when the connection drops.
-
-Run with:  python -m unittest
-"""
+"""Run with:  python -m unittest"""
 
 from __future__ import annotations
 

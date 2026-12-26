@@ -1,11 +1,3 @@
-"""What a Minecraft version change does to the mods, modpacks and datapacks of a server.
-
-ServerManager.update_server_runtime goes through these in order: scan says what has a
-release for the new version, update_compatible installs those releases, and
-move_incompatible_aside takes out what has none, so that it cannot stop the server
-from starting. Only what ModState has a record of is touched.
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -21,7 +13,6 @@ from niksnaks_hosting.shared.utils.constants import normalize_loader
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.backend.server_manager import ServerInfo
 
-# {"compatible" | "incompatible" | "unknown": {one of COMPONENT_KINDS: [entry, ...]}}
 Plan = dict[str, dict[str, list[dict[str, Any]]]]
 
 
@@ -30,15 +21,10 @@ def datapacks_dir(root: Path) -> Path:
 
 
 def disabled_dir(root: Path, kind: str) -> Path:
-    """Where items of one of COMPONENT_KINDS go when they are moved aside."""
     return root / ("datapacks_incompatible" if kind == "datapacks" else "mods_incompatible")
 
 
-# -- finding out what can move along -------------------------------------------------------
-
-
 def scan(info: ServerInfo, target_mc_version: str, loader_type: str | None = None) -> Plan:
-    """Sort everything on record by whether Modrinth has a release for the new version."""
     loader = normalize_loader(loader_type) if loader_type else info.loader_type
     records = ModState(info.server_dir)
     answers = ("compatible", "incompatible", "unknown")
@@ -73,7 +59,6 @@ def scan(info: ServerInfo, target_mc_version: str, loader_type: str | None = Non
 
 
 def _best_version(project_id: str, kind: str, mc_version: str, loader: str) -> ModrinthVersion | bool | None:
-    """The release to update to, False when there is none, None when Modrinth did not say."""
     try:
         versions = modrinth_client.get_project_versions(project_id)
     except Exception:
@@ -101,9 +86,6 @@ def _update_entry(project_id: str, meta: dict, version: ModrinthVersion) -> dict
     }
 
 
-# -- updating what can ---------------------------------------------------------------------
-
-
 def update_compatible(
     info: ServerInfo, target_mc_version: str, plan: Plan, loader_type: str | None = None
 ) -> tuple[int, int]:
@@ -114,9 +96,6 @@ def update_compatible(
     mods_dir(root).mkdir(parents=True, exist_ok=True)
     datapacks_dir(root).mkdir(parents=True, exist_ok=True)
 
-    # What is on record is read once per kind and kept up to date here. Updating one item
-    # can take the file name of another out of the record on disk, and an item that lost
-    # its record that way would no longer be moved aside when it has to be.
     packs = records.read_modpacks()["installed_projects"]
     mods = datapacks = managed_mods = None
 
@@ -127,7 +106,6 @@ def update_compatible(
         ("datapacks", lambda entry: _update_datapack(root, records, datapacks, entry)),
     ):
         if kind == "mods":
-            # Only now: a modpack that was just updated can own other jars than before.
             managed_mods = set(records.modpack_managed_mods())
             mods = records.read_mods()["mods"]
         elif kind == "datapacks":
@@ -144,7 +122,6 @@ def update_compatible(
 
 
 def _must_be_saved(saved: bool) -> None:
-    """An update whose record could not be written has to count as failed."""
     if not saved:
         raise OSError(_("The record of installed mods could not be saved."))
 
@@ -162,7 +139,7 @@ def _update_modpack(root: Path, records: ModState, packs: dict, entry: dict) -> 
     result = modrinth_client.install_modpack(entry["version_id"], root)
     new_mods = {Path(name).name.lower() for name in result.managed_mod_files if name.strip().lower().endswith(".jar")}
     for removed in set(entry["previous_mods"]) - new_mods:
-        old = _find_file(mods_dir(root), removed)
+        old = _find_file_ignoring_case(mods_dir(root), removed)
         if old:
             old.unlink(missing_ok=True)
         _forget_filename(records, removed)
@@ -200,7 +177,7 @@ def _update_mod(
     old_filename = entry["current_filename"]
     dropped_deps = _replace_dependency_parent(records, old_filename, filename, own_deps)
     if old_filename and Path(old_filename).name.lower() != filename.lower():
-        old = _find_file(folder, old_filename)
+        old = _find_file_ignoring_case(folder, old_filename)
         if old:
             old.unlink(missing_ok=True)
         _forget_filename(records, old_filename)
@@ -216,7 +193,7 @@ def _update_datapack(root: Path, records: ModState, datapacks: dict, entry: dict
     modrinth_client.download_to(entry["download_url"], folder / filename)
     old_filename = entry["current_filename"]
     if old_filename and Path(old_filename).name.lower() != filename.lower():
-        old = _find_file(folder, old_filename)
+        old = _find_file_ignoring_case(folder, old_filename)
         if old:
             old.unlink(missing_ok=True)
     datapacks[entry["project_id"]] = _record_of(entry, filename)
@@ -224,7 +201,6 @@ def _update_datapack(root: Path, records: ModState, datapacks: dict, entry: dict
 
 
 def _replace_dependency_parent(records: ModState, old: str, new: str, deps: list[ModrinthVersion]) -> set[str]:
-    """Record that *new* needs *deps* now, instead of *old*. Returns what only *old* listed."""
     old_parent, new_parent = Path(old).name.lower(), Path(new).name.lower()
     required_by = records.read_dependencies()["required_by"]
     old_deps = {dep for dep, parents in required_by.items() if old_parent and old_parent in parents}
@@ -237,10 +213,9 @@ def _replace_dependency_parent(records: ModState, old: str, new: str, deps: list
 
 
 def _delete_unneeded(root: Path, records: ModState, dependencies: set[str]) -> None:
-    """Delete the jars of *dependencies* that no other mod asks for."""
     required_by = records.read_dependencies()["required_by"]
     for name in dependencies:
-        jar = None if required_by.get(name) else _find_file(mods_dir(root), name)
+        jar = None if required_by.get(name) else _find_file_ignoring_case(mods_dir(root), name)
         if jar:
             try:
                 jar.unlink(missing_ok=True)
@@ -249,7 +224,6 @@ def _delete_unneeded(root: Path, records: ModState, dependencies: set[str]) -> N
 
 
 def _forget_filename(records: ModState, filename: str) -> None:
-    """Take a jar out of the mods and modpacks. What it depended on is left to the caller."""
     name = Path(filename).name.lower()
     mods = records.read_mods()["mods"]
     kept = {pid: meta for pid, meta in mods.items() if Path(meta["filename"]).name.lower() != name}
@@ -263,8 +237,7 @@ def _forget_filename(records: ModState, filename: str) -> None:
         _must_be_saved(records.write_modpacks({"installed_projects": packs}))
 
 
-def _find_file(folder: Path, filename: str) -> Path | None:
-    """The file called *filename*, matched without regard to case."""
+def _find_file_ignoring_case(folder: Path, filename: str) -> Path | None:
     name = Path(filename).name
     if not name or not folder.is_dir():
         return None
@@ -274,11 +247,7 @@ def _find_file(folder: Path, filename: str) -> Path | None:
     return next((item for item in folder.iterdir() if item.name.lower() == name.lower()), None)
 
 
-# -- moving aside what cannot --------------------------------------------------------------
-
-
 def move_incompatible_aside(info: ServerInfo, plan: Plan) -> dict[str, list[dict[str, Any]]]:
-    """Move what has no release for the new version out of the way, and record what went."""
     root = info.server_dir
     records = ModState(root)
     moved: dict[str, list[dict[str, Any]]] = {kind: [] for kind in COMPONENT_KINDS}
@@ -291,8 +260,6 @@ def move_incompatible_aside(info: ServerInfo, plan: Plan) -> dict[str, list[dict
                 del tracked[entry["project_id"]]
                 moved[kind].append({**entry, "filename": target.name})
 
-    # Each kind is recorded before the next is touched, so that a file that will not move
-    # does not leave the ones before it unaccounted for.
     mods = records.read_mods()["mods"]
     move_single_files("mods", mods_dir(root), mods)
     if moved["mods"]:
@@ -320,8 +287,7 @@ def move_incompatible_aside(info: ServerInfo, plan: Plan) -> dict[str, list[dict
 
 
 def _move_file(folder: Path, filename: str, dest: Path) -> Path | None:
-    """Move a file into *dest*, under a free name when something is there already."""
-    source = _find_file(folder, filename)
+    source = _find_file_ignoring_case(folder, filename)
     if not source or not source.is_file():
         return None
     dest.mkdir(parents=True, exist_ok=True)
@@ -334,7 +300,6 @@ def _move_file(folder: Path, filename: str, dest: Path) -> Path | None:
 
 
 def delete_moved_aside(root: Any, kind: str, project_id: str = "", filename: str = "") -> tuple[bool, str]:
-    """Delete an item that was moved aside, found by its project or its file name."""
     kind = str(kind or "").strip().lower()
     kind = kind if kind.endswith("s") else f"{kind}s"
     if kind not in COMPONENT_KINDS:
@@ -354,11 +319,10 @@ def delete_moved_aside(root: Any, kind: str, project_id: str = "", filename: str
     if not removed:
         return False, _("Disabled item not found")
 
-    # A modpack's record names all of its files, separated by commas.
     names = [filename, *(name for record in removed for name in str(record.get("filename") or "").split(","))]
     deleted_files = 0
     for name in {Path(name.strip()).name for name in names if name.strip()}:
-        target = _find_file(disabled_dir(root, kind), name)
+        target = _find_file_ignoring_case(disabled_dir(root, kind), name)
         if target:
             target.unlink(missing_ok=True)
             deleted_files += 1

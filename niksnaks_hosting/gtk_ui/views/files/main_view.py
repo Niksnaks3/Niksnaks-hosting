@@ -32,7 +32,6 @@ from .utils import _format_size, _is_descendant_of, _open_path, _open_uri, _worl
 
 
 def _by_title(entries: dict[str, dict]) -> list[tuple[str, dict]]:
-    """Records of ModState in the order they are listed, by title or else by id."""
     return sorted(entries.items(), key=lambda item: (str(item[1].get("title", "")).strip() or item[0]).lower())
 
 
@@ -345,11 +344,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         when_empty: str,
         summary_when_empty: str,
     ) -> None:
-        """Show *new_rows*, and how many there are, or say that there is nothing.
-
-        Each is shown before the next is made, so a file that cannot be read does not
-        take the ones listed before it off the screen.
-        """
         for row in new_rows:
             expander.add_row(row)
             rows.append(row)
@@ -358,7 +352,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             rows.append(self._add_info_row_to_expander(expander, when_empty))
 
     def _list_mods(self, root) -> None:
-        """Modpacks first, then the mods that no modpack brought along."""
         mods_dir = root / "mods"
         mods_dir.mkdir(parents=True, exist_ok=True)
         from_packs = set(self._modpack_managed_mod_map()) | self._curseforge_managed_mod_names()
@@ -373,7 +366,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         )
 
     def _list_datapacks(self) -> None:
-        """The datapacks installed from Modrinth, then the other files in the folder."""
         tracked = self._read_datapack_state()["datapacks"]
         tracked_files = {meta["filename"].lower() for meta in tracked.values()}
         folder = self._datapacks_dir()
@@ -402,7 +394,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         return row
 
     def _list_disabled_items(self) -> None:
-        """What a version update moved aside because it had no release for the new version."""
         if not self._server_manager or not self._server_info:
             return
         moved_aside = self._mod_state().read_incompatible()
@@ -497,8 +488,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         return tuple(snapshot)
 
     def _build_disabled_snapshot(self) -> tuple[tuple[str, str, str], ...]:
-        # Asked every second, so not over the network. Only a version update moves things
-        # aside, and this app does not do those for a server on another computer.
         if not self._server_manager or not self._server_info or self._server_info.is_remote:
             return tuple()
         try:
@@ -599,7 +588,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
 
     @staticmethod
     def _erase_for_good(info: ServerInfo, trashed) -> None:
-        """Delete what the undo window has run out on, on whichever machine *info* is."""
         if info.is_remote:
             host = info.host
             host.ops.remove_tree(host, str(trashed))

@@ -1,9 +1,3 @@
-"""The worlds in a server's folder: resetting, importing and exporting them.
-
-The functions here do the work on disk, for a server on this computer or on a host.
-Whether a server may be touched right now is ServerManager's to decide.
-"""
-
 from __future__ import annotations
 
 import contextlib
@@ -33,9 +27,6 @@ HOST_IMPORT_PREFIX = ".niksnaks-hosting-import-"
 HOST_STAGING_PREFIXES = (HOST_UNPACK_PREFIX, HOST_IMPORT_PREFIX)
 # A whole server's backup can take a slow host well past the usual ten minutes to unpack.
 HOST_UNPACK_TIMEOUT = 3600.0
-
-
-# -- archives and folders ------------------------------------------------------------------
 
 
 def _restore_exec_bits(archive: zipfile.ZipFile, destination: Path) -> None:
@@ -172,9 +163,6 @@ def _paths_overlap(a: Path, b: Path) -> bool:
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
-# -- finding worlds ------------------------------------------------------------------------
-
-
 def is_importable_world_dir(item: Path) -> bool:
     if not item.is_dir():
         return False
@@ -234,11 +222,7 @@ def _find_world_root(extracted: Path) -> Path | None:
     return next((child for child in children if is_importable_world_dir(child)), None)
 
 
-# -- replacing and exporting them ----------------------------------------------------------
-
-
 def reset_world(info: ServerInfo, seed: str = "", level_type: str = "") -> tuple[bool, str]:
-    """Replace a server's world with an empty one, which the server fills when it next starts."""
     root = info.server_dir
     bedrock = is_bedrock(info.edition)
     level_name = configured_level_name(root)

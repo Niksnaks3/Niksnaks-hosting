@@ -469,8 +469,6 @@ class RemoteServerProcess(ServerProcess):
 
     def _start_state_watch(self) -> None:
         """Notice a server that stopped without the app asking it to."""
-        # Every run of the server has an event of its own. A restart begins the next run
-        # while this watcher is still asleep, and it has to see that its own run is over.
         stopping = self._stopping
 
         def watcher() -> None:
