@@ -18,6 +18,7 @@ class JavaManager:
     def __init__(self):
         self._system_java_version: int | None = None
         self._system_java_checked = False
+        self._download_lock = threading.Lock()
 
     def _ensure_system_java_detected(self):
         if self._system_java_checked:
@@ -139,18 +140,24 @@ class JavaManager:
             if progress_callback:
                 progress_callback(0.75, _("Extracting JRE {}...").format(java_version))
 
-            if jre_dir.exists():
-                shutil.rmtree(jre_dir)
-            jre_dir.mkdir(parents=True, exist_ok=True)
+            # Unpacked next to its place, so an app that closes halfway leaves no
+            # incomplete Java that later passes for a working one.
+            unpacked = JRES_DIR / f"jre-{java_version}.new"
+            if unpacked.exists():
+                shutil.rmtree(unpacked)
+            unpacked.mkdir(parents=True)
 
             if archive_type == "zip":
                 with zipfile.ZipFile(archive_path, "r") as archive:
-                    archive.extractall(path=jre_dir)
+                    archive.extractall(path=unpacked)
             else:
                 with tarfile.open(archive_path, "r:gz") as archive:
-                    archive.extractall(path=jre_dir)
+                    archive.extractall(path=unpacked)
 
             archive_path.unlink(missing_ok=True)
+            if jre_dir.exists():
+                shutil.rmtree(jre_dir)
+            unpacked.rename(jre_dir)
 
             java_path = self._get_managed_java_path(java_version)
             if java_path:
@@ -176,6 +183,9 @@ class JavaManager:
             result[0] = success
             result[1] = msg
 
-        thread = self.download_jre(java_version, progress_callback, on_done)
-        thread.join()
+        with self._download_lock:
+            if self.is_java_available(java_version):
+                return True, _("JRE {} ready").format(java_version)
+            thread = self.download_jre(java_version, progress_callback, on_done)
+            thread.join()
         return tuple(result)

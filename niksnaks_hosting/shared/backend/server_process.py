@@ -268,10 +268,18 @@ class ServerProcess(EventEmitter):
         jvm_args: str = "",
         loader_type: str = LOADER_FABRIC,
         edition: str = EDITION_JAVA,
+        java_path_provider: Callable[[], str] | None = None,
+        java_installer: Callable[[Callable[[float, str], None]], tuple[bool, str]] | None = None,
     ):
         super().__init__()
         self.server_dir = Path(server_dir)
         self.java_path = java_path
+        self._java_path_provider = java_path_provider
+        self._java_installer = java_installer
+        # Identifies the Java download a start is waiting for. A stop clears it, so the
+        # server does not come up once the download is done.
+        self._java_download: object | None = None
+        self._start_lock = threading.RLock()
         self.ram_mb = ram_mb
         self.max_players = max(1, int(max_players))
         self.jvm_args = jvm_args
@@ -399,19 +407,69 @@ class ServerProcess(EventEmitter):
         return [], "Bedrock server executable not found (reinstall the server files)"
 
     def start(self) -> bool:
-        if self.is_running:
-            return False
+        with self._start_lock:
+            if self.is_running or self._attach_if_running_elsewhere():
+                return False
+            if not self.is_bedrock and self._java_path_provider:
+                self.java_path = self._java_path_provider()
+                if not self.java_path and self._java_installer:
+                    self._java_download = object()
+                    self.status = ServerStatus.STARTING
+                    threading.Thread(
+                        target=self._install_java_and_launch, args=(self._java_download,), daemon=True
+                    ).start()
+                    return True
+            return self._launch()
 
+    def _install_java_and_launch(self, download: object) -> None:
+        self._emit_output("[Niksnaks-Hosting] The Java this server needs is missing, downloading it first...\n")
+        reported = -1
+
+        def report(fraction: float, text: str) -> None:
+            nonlocal reported
+            tenth = int(fraction * 10)
+            if tenth != reported and self._java_download is download:
+                reported = tenth
+                self._emit_output(f"[Niksnaks-Hosting] {text}\n")
+
+        ok, message = self._java_installer(report)
+        with self._start_lock:
+            if self._java_download is not download:
+                return
+            self._java_download = None
+            if not ok:
+                self._emit_output(f"[Niksnaks-Hosting] Error: {message}\n")
+                self.status = ServerStatus.STOPPED
+                self.emit_on_main_thread("java-download-failed")
+                return
+            self.java_path = self._java_path_provider()
+            if not self._attach_if_running_elsewhere() and not self._launch():
+                self.status = ServerStatus.STOPPED
+
+    def _cancel_java_download(self) -> bool:
+        with self._start_lock:
+            if self._java_download is None:
+                return False
+            self._java_download = None
+            self.status = ServerStatus.STOPPED
+            self._emit_output("[Niksnaks-Hosting] Start cancelled.\n")
+            return True
+
+    def _attach_if_running_elsewhere(self) -> bool:
         # Two JVMs on one world directory corrupt it, and this folder is not
         # necessarily driven from here alone: another copy of this app, or a unit that
         # a copy on another computer wrote onto this machine, may already be running
         # it. Attaching to that is the only answer that does not damage the world.
         # The folder is asked as well as the process table, because a server started
         # through a unit is invisible to this app when it runs inside a sandbox.
-        if server_pid_in(self.server_dir, fresh=True) or console_is_live(self.server_dir):
-            self.adopt_running_state()
+        if not server_pid_in(self.server_dir, fresh=True) and not console_is_live(self.server_dir):
             return False
+        if self._status == ServerStatus.STARTING:
+            self.status = ServerStatus.STOPPED
+        self.adopt_running_state()
+        return True
 
+    def _launch(self) -> bool:
         self._adopted = False
         env = None
 
@@ -498,6 +556,8 @@ class ServerProcess(EventEmitter):
             return False
 
     def stop(self):
+        if self._cancel_java_download():
+            return
         if self._adopted:
             self._stop_adopted()
             return
@@ -539,6 +599,8 @@ class ServerProcess(EventEmitter):
         caller can show that something is still happening. Returns False if the server had
         to be killed because it ignored the stop command for *timeout* seconds.
         """
+        if self._cancel_java_download():
+            return True
         if self._adopted:
             return self._stop_adopted_and_wait(timeout=timeout, on_wait=on_wait)
 
@@ -582,6 +644,8 @@ class ServerProcess(EventEmitter):
         return stopped_on_its_own
 
     def kill(self):
+        if self._cancel_java_download():
+            return
         if self._adopted:
             if not self._pid:
                 # Nothing to send a signal to: the process belongs to a unit outside

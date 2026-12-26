@@ -9,6 +9,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from tempfile import mkdtemp
+from unittest import mock
 
 from niksnaks_hosting.shared.backend.backups import peek_backup_edition
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
@@ -122,9 +123,10 @@ class UsingBackupsTests(BackupCase):
         name = self.manager.create_full_backup(self.info.id)[1]
         self.write(self.root, {f"{BACKUPS_DIR}/other.zip": "z"})
 
-        ok, server_id, info = self.manager.create_server_from_backup(
-            "Copy", self.backups / name, ram_mb=3072, source_server_id=self.info.id
-        )
+        with mock.patch.object(self.manager.java_manager, "get_java_path", return_value="java"):
+            ok, server_id, info = self.manager.create_server_from_backup(
+                "Copy", self.backups / name, ram_mb=3072, source_server_id=self.info.id
+            )
 
         self.assertTrue(ok, server_id)
         self.assertEqual((info.name, info.mc_version, info.ram_mb), ("Copy", "1.21.1", 3072))

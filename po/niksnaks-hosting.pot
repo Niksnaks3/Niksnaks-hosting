@@ -410,6 +410,11 @@ msgstr ""
 msgid "JRE {}"
 msgstr ""
 
+#: niksnaks_hosting/gtk_ui/dialogs/create_server.py:1504
+#, python-brace-format
+msgid "Java {} could not be downloaded. Starting the server tries again."
+msgstr ""
+
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:567
 #, python-brace-format
 msgid "Failed to download JRE: {}"
@@ -2671,6 +2676,12 @@ msgid ""
 "\n"
 "To change the port, open the {} tunnel management dialog in Connect view and "
 "edit the local port."
+msgstr ""
+
+#: niksnaks_hosting/gtk_ui/views/server_detail.py:332
+msgid ""
+"The Java this server needs could not be downloaded. Check your internet "
+"connection and press Start again. The Console tab shows what went wrong."
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/server_detail.py:398

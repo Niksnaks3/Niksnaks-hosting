@@ -1495,7 +1495,16 @@ class CreateServerDialog(Adw.Dialog):
 
             self._apply_icon(server_info.id, icon_source_path)
 
-            self._show_success(server_info.id)
+            java = self._server_manager.java_manager
+            if is_bedrock(server_info.edition) or java.is_java_available(server_info.java_version):
+                self._show_success(server_info.id)
+            else:
+                self._show_success(
+                    server_info.id,
+                    _("Java {} could not be downloaded. Starting the server tries again.").format(
+                        server_info.java_version
+                    ),
+                )
 
         except Exception as e:
             self._show_error(_("Unexpected error: {}").format(e))
@@ -2041,15 +2050,15 @@ class CreateServerDialog(Adw.Dialog):
 
         GLib.idle_add(_update)
 
-    def _show_success(self, server_id):
+    def _show_success(self, server_id, warning: str = ""):
         def _update():
             self._progress_status.set_icon_name("object-select-symbolic")
             self._progress_status.set_title(_("Server Created!"))
-            self._progress_status.set_description(_("Your server is ready to start"))
+            self._progress_status.set_description(warning or _("Your server is ready to start"))
             self._progress_bar.set_fraction(1.0)
             self._progress_label.set_label("")
 
-            GLib.timeout_add(1500, lambda: self._finish(server_id))
+            GLib.timeout_add(6000 if warning else 1500, lambda: self._finish(server_id))
 
         GLib.idle_add(_update)
 

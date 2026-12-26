@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import threading
 import time
@@ -87,6 +88,18 @@ def backup_game_version(zip_path: Path) -> str:
     name = Path(zip_path).name
     match = re.match(FULL_BACKUP_NAME_RE, name)
     return match.group(1) if match else ""
+
+
+def staged_game_version(staged: Path) -> str:
+    """The version an unpacked server says it is, for a backup whose file name does not."""
+    jars = [staged / "server.jar", *staged.glob("libraries/net/minecraft/server/*/server-*.jar")]
+    for jar in jars:
+        try:
+            with zipfile.ZipFile(jar) as archive:
+                return str(json.loads(archive.read("version.json"))["id"])
+        except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+            continue
+    return ""
 
 
 def list_full_backups(servers: Iterable[ServerInfo]) -> list[FullBackupOption]:

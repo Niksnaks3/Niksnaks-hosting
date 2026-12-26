@@ -23,6 +23,7 @@ class ServerDetailView(Gtk.Box):
         self._current_server: ServerInfo | None = None
         self._selected_process: ServerProcess | None = None
         self._selected_status_handler_id = None
+        self._selected_java_handler_id = None
         self._general_status_connected: set[int] = set()
 
         self._tab_hosts: dict[str, Gtk.Box] = {}
@@ -205,12 +206,15 @@ class ServerDetailView(Gtk.Box):
         if self._selected_process and self._selected_status_handler_id:
             try:
                 self._selected_process.disconnect(self._selected_status_handler_id)
+                self._selected_process.disconnect(self._selected_java_handler_id)
             except Exception:
                 pass
         self._selected_status_handler_id = None
+        self._selected_java_handler_id = None
         self._selected_process = process
         if process:
             self._selected_status_handler_id = process.connect("status-changed", self._on_selected_status_changed)
+            self._selected_java_handler_id = process.connect("java-download-failed", self._on_java_download_failed)
 
     def _sync_perf_with_io_process(self):
         if not self._perf_view:
@@ -319,7 +323,19 @@ class ServerDetailView(Gtk.Box):
             title = _("Cannot Start Server")
         else:
             return
-        dialog = Adw.AlertDialog.new(title, refusal.message)
+        self._show_start_problem(title, refusal.message)
+
+    def _on_java_download_failed(self, _process):
+        self._show_start_problem(
+            _("Cannot Start Server"),
+            _(
+                "The Java this server needs could not be downloaded. Check your internet connection "
+                "and press Start again. The Console tab shows what went wrong."
+            ),
+        )
+
+    def _show_start_problem(self, title: str, message: str):
+        dialog = Adw.AlertDialog.new(title, message)
         dialog.add_response("ok", _("OK"))
         dialog.set_default_response("ok")
         dialog.set_close_response("ok")

@@ -895,7 +895,6 @@ class ServerManager(EventEmitter):
         self._save()
         existing_process = self._processes.get(server_id)
         if existing_process:
-            existing_process.java_path = self.java_manager.get_java_path(info.java_version) or "java"
             existing_process.loader_type = target_loader
 
         progress(0.90, _("Checking installed content compatibility"))
@@ -1444,12 +1443,6 @@ class ServerManager(EventEmitter):
                     daemon=True,
                 ).start()
             else:
-                java_path = ""
-                if not server_is_bedrock:
-                    java_path = (
-                        self.java_manager.get_java_path(info.java_version) or shutil.which("java") or "java"
-                    )
-
                 config = self.get_config(server_id)
                 max_players = default_max_players
                 if config:
@@ -1458,7 +1451,9 @@ class ServerManager(EventEmitter):
 
                 process = ServerProcess(
                     server_dir=str(info.server_dir),
-                    java_path=java_path,
+                    java_path="",
+                    java_path_provider=lambda: self.java_manager.get_java_path(info.java_version) or "",
+                    java_installer=lambda report: self.java_manager.download_jre_sync(info.java_version, report),
                     ram_mb=info.ram_mb,
                     max_players=max_players,
                     jvm_args=info.jvm_args,
@@ -2121,7 +2116,7 @@ class ServerManager(EventEmitter):
         progress_callback=None,
         port: int | None = None,
     ) -> tuple[bool, str, ServerInfo | None]:
-        """Build a brand-new server out of a full backup, with no download needed."""
+        """Build a brand-new server out of a full backup."""
 
         def report(fraction: float, message: str) -> None:
             if progress_callback:
@@ -2157,7 +2152,11 @@ class ServerManager(EventEmitter):
 
             report(0.45, _("Detecting server type..."))
             edition, loader_type = backups.detect_backup_layout(staged, source)
-            mc_version = backups.backup_game_version(src) or (source.mc_version if source else "")
+            mc_version = (
+                backups.backup_game_version(src)
+                or backups.staged_game_version(staged)
+                or (source.mc_version if source else "")
+            )
 
             info = self.add_server(
                 name=name,
@@ -2210,6 +2209,11 @@ class ServerManager(EventEmitter):
             self.repair_bedrock_runtime(
                 info.id,
                 progress_callback=lambda frac, text: report(0.95 + frac * 0.05, text),
+            )
+        elif not is_bedrock(edition) and not self.java_manager.is_java_available(info.java_version):
+            # A failure costs nothing here: starting the server tries the download again.
+            self.java_manager.download_jre_sync(
+                info.java_version, progress_callback=lambda frac, text: report(0.93 + frac * 0.07, text)
             )
 
         self.emit_on_main_thread("server-changed", info.id)
