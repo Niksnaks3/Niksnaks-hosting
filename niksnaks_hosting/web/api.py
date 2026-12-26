@@ -532,8 +532,7 @@ class PanelHandler(BaseHTTPRequestHandler):
 
         def worker() -> None:
             try:
-                raw = modrinth_client.get_version(version_id)
-                version = modrinth_client._version_to_model(raw) if raw else None
+                version = modrinth_client.get_version_model(version_id)
                 if not version or version.project_id != project_id:
                     raise RuntimeError("That version does not exist on Modrinth")
                 project = modrinth_client.get_project(project_id) or {}

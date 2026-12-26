@@ -924,6 +924,20 @@ class ServerManager(EventEmitter):
                 proc.ram_mb = ram_mb
             self.emit_on_main_thread("server-changed", server_id)
 
+    def set_java_version(self, server_id: str, java_version: int) -> None:
+        info = self._servers.get(server_id)
+        if info:
+            info.java_version = java_version
+            self._save()
+            self.emit_on_main_thread("server-changed", server_id)
+
+    def set_jvm_args(self, server_id: str, jvm_args: str) -> None:
+        info = self._servers.get(server_id)
+        if info:
+            info.jvm_args = jvm_args
+            self._save()
+            self.emit_on_main_thread("server-changed", server_id)
+
     def set_server_schedule(self, server_id: str, restart: bool, backup: str, at: str) -> tuple[bool, str]:
         info = self._servers.get(server_id)
         if not info:
@@ -2353,6 +2367,10 @@ class ServerManager(EventEmitter):
 
     def get_existing_process(self, server_id: str) -> ServerProcess | None:
         return self._processes.get(server_id)
+
+    def server_id_of(self, process: ServerProcess) -> str:
+        """The id of the server *process* runs, or "" when it belongs to none here."""
+        return next((server_id for server_id, known in self._processes.items() if known is process), "")
 
     def get_stats(self, server_id: str) -> ServerStats | None:
         """The one ServerStats for this server's process, made on first use."""

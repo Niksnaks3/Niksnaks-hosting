@@ -233,10 +233,9 @@ class ServerDetailView(Gtk.Box):
 
     def _on_process_status_changed(self, process, status):
         if status == ServerStatus.RUNNING or status == ServerStatus.STARTING:
-            for sid, p in self._server_manager._processes.items():
-                if p is process:
-                    self._ensure_console_view(sid)
-                    break
+            server_id = self._server_manager.server_id_of(process)
+            if server_id:
+                self._ensure_console_view(server_id)
 
     def _on_selected_status_changed(self, process, status):
         self._update_toggle_for_selected(status)

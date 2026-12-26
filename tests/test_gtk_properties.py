@@ -5,6 +5,7 @@ Run with:  python -m unittest
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from pathlib import Path
@@ -142,3 +143,24 @@ class MissingKeyTests(GtkCase):
 
         self.assertTrue(view._widgets["pvp"].get_active())
         self.assertEqual(int(view._widgets["max-players"].get_value()), 20)
+
+
+class JavaSettingsTests(GtkCase):
+    def test_java_version_and_arguments_are_saved_and_announced(self):
+        from niksnaks_hosting.gtk_ui.views.properties_view import COMMON_JAVA_VERSIONS, PropertiesView
+
+        self.addCleanup(CONFIG_FILE.unlink, missing_ok=True)
+        manager = ServerManager()
+        info = ServerInfo({"id": str(uuid.uuid4()), "name": "a", "path": mkdtemp()})
+        manager._servers[info.id] = info
+        view = PropertiesView()
+        view.set_config(ConfigManager(info.server_dir), manager, info)
+        changes = []
+        manager.connect("server-changed", lambda _m, server_id: changes.append(server_id))
+
+        view._java_version_row.set_selected(COMMON_JAVA_VERSIONS.index(17))
+        view._jvm_args_row.set_text(" -Dx=1 ")
+
+        saved = json.loads(CONFIG_FILE.read_text())["servers"][0]
+        self.assertEqual((saved["java_version"], saved["jvm_args"]), (17, "-Dx=1"))
+        self.assertEqual(changes, [info.id, info.id])

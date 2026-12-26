@@ -194,7 +194,7 @@ class DownloadManager:
             print(f"Failed to fetch Mojang manifest: {e}")
             return None
 
-    def _get_version_json_url(self, mc_version: str) -> str | None:
+    def get_version_json_url(self, mc_version: str) -> str | None:
         manifest = self._fetch_mojang_manifest()
         if not manifest:
             return None
@@ -219,7 +219,7 @@ class DownloadManager:
             if progress_callback:
                 progress_callback(0.05, _("Fetching MC {} metadata...").format(mc_version))
 
-            version_url = self._get_version_json_url(mc_version)
+            version_url = self.get_version_json_url(mc_version)
             if not version_url:
                 return False, _("Minecraft version {} not found in Mojang manifest").format(mc_version)
 

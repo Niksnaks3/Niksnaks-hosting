@@ -34,7 +34,7 @@ class PlayitMixin:
         Bedrock traffic is handled by Geyser, which listens on a separate configured port.
         """
         if is_bedrock(info.edition):
-            return self._server_manager.playit_manager._read_server_port(str(info.server_dir))
+            return self._server_manager.playit_manager.read_server_port(str(info.server_dir))
         return int(load_playit_config(info.server_dir).get("bedrock_port", BEDROCK_DEFAULT_PORT))
 
     def _load_server_config(self):
@@ -107,15 +107,15 @@ class PlayitMixin:
         if not self._server_manager:
             return
 
-        for sid, info in self._server_manager._servers.items():
-            if sid == server_id:
+        for info in self._server_manager.servers:
+            if info.id == server_id:
                 continue
             try:
                 cfg = load_playit_config(info.server_dir)
                 if not str(cfg.get(endpoint_key, "")).strip():
                     continue
                 if endpoint_key == "java_endpoint":
-                    other_port = self._server_manager.playit_manager._read_server_port(str(info.server_dir))
+                    other_port = self._server_manager.playit_manager.read_server_port(str(info.server_dir))
                 elif endpoint_key == "bedrock_endpoint":
                     other_port = self._bedrock_tunnel_port(info)
                 elif endpoint_key == "voicechat_endpoint":
@@ -125,9 +125,7 @@ class PlayitMixin:
                 if other_port != port:
                     continue
                 cfg[endpoint_key] = new_endpoint
-                playit = self._server_manager.playit_manager
-                if sid in playit._active_server_ids:
-                    playit._active_server_ids[sid]["endpoint"] = new_endpoint
+                self._server_manager.playit_manager.set_endpoint_for(info.id, new_endpoint)
                 save_playit_config(
                     str(info.server_dir),
                     {
@@ -147,15 +145,15 @@ class PlayitMixin:
                 pass
 
     def _has_other_server_with_tunnel_on_port(self, server_id: str, endpoint_key: str, port: int) -> bool:
-        for sid, info in self._server_manager._servers.items():
-            if sid == server_id:
+        for info in self._server_manager.servers:
+            if info.id == server_id:
                 continue
             try:
                 cfg = load_playit_config(info.server_dir)
                 if not str(cfg.get(endpoint_key, "")).strip():
                     continue
                 if endpoint_key == "java_endpoint":
-                    other_port = self._server_manager.playit_manager._read_server_port(str(info.server_dir))
+                    other_port = self._server_manager.playit_manager.read_server_port(str(info.server_dir))
                 elif endpoint_key == "bedrock_endpoint":
                     other_port = self._bedrock_tunnel_port(info)
                 elif endpoint_key == "voicechat_endpoint":
@@ -591,7 +589,7 @@ class PlayitMixin:
                     self._java_tunnel_in_progress = False
                     if ok and endpoint:
                         self._save_tunnel_endpoint(info, "java_endpoint", endpoint)
-                        java_port = self._server_manager.playit_manager._read_server_port(server_dir)
+                        java_port = self._server_manager.playit_manager.read_server_port(server_dir)
                         self._propagate_tunnel_endpoint(info.id, "java_endpoint", java_port, endpoint)
                     self._refresh_status_row()
                     if ok:
@@ -604,7 +602,7 @@ class PlayitMixin:
             threading.Thread(target=run, daemon=True).start()
 
         if had_java_tunnel:
-            server_port = self._server_manager.playit_manager._read_server_port(server_dir)
+            server_port = self._server_manager.playit_manager.read_server_port(server_dir)
 
             def on_java_port_changed(_dialog, new_port):
                 if new_port == server_port:
@@ -628,7 +626,7 @@ class PlayitMixin:
                         and endpoint
                         and not self._has_other_server_with_tunnel_on_port(info.id, "java_endpoint", old_port)
                     ):
-                        self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "tcp")
+                        self._server_manager.playit_manager.delete_tunnels_by_port(old_port, "tcp")
 
                     def ui_done():
                         self._java_tunnel_in_progress = False
@@ -750,7 +748,7 @@ class PlayitMixin:
                         and endpoint
                         and not self._has_other_server_with_tunnel_on_port(info.id, "bedrock_endpoint", old_port)
                     ):
-                        self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "udp")
+                        self._server_manager.playit_manager.delete_tunnels_by_port(old_port, "udp")
 
                     def ui_done():
                         self._bedrock_in_progress = False
@@ -888,7 +886,7 @@ class PlayitMixin:
                         and endpoint
                         and not self._has_other_server_with_tunnel_on_port(info.id, "voicechat_endpoint", old_port)
                     ):
-                        self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "udp")
+                        self._server_manager.playit_manager.delete_tunnels_by_port(old_port, "udp")
 
                     def ui_done():
                         self._voicechat_in_progress = False
@@ -957,7 +955,7 @@ class PlayitMixin:
                     self._java_tunnel_in_progress = False
                     if ok or "No java tunnel found" in str(msg):
                         self._save_tunnel_endpoint(info, "java_endpoint", "")
-                        java_port = self._server_manager.playit_manager._read_server_port(server_dir)
+                        java_port = self._server_manager.playit_manager.read_server_port(server_dir)
                         self._propagate_tunnel_endpoint(info.id, "java_endpoint", java_port, "")
                         self._load_server_config()
                     self._refresh_status_row()

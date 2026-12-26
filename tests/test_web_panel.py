@@ -11,9 +11,11 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 from PIL import Image
 
@@ -22,7 +24,7 @@ _TMP = tempfile.TemporaryDirectory()
 os.environ["NIKSNAKS_HOSTING_DATA_DIR"] = _TMP.name
 
 import niksnaks_hosting.i18n  # noqa: E402,F401  installs the _() builtin
-from niksnaks_hosting.shared.backend import mod_installer  # noqa: E402
+from niksnaks_hosting.shared.backend import mod_installer, modrinth_client  # noqa: E402
 from niksnaks_hosting.shared.backend.bedrock_manager import BedrockVersionOption  # noqa: E402
 from niksnaks_hosting.shared.backend.server_manager import ServerManager  # noqa: E402
 from niksnaks_hosting.version import __version__  # noqa: E402
@@ -310,8 +312,6 @@ class RouteTests(unittest.TestCase):
         for kind in ("world", "full"):
             status, data = self.call("POST", f"{base}/backup", {"kind": kind})
             self.assertEqual(status, 202)
-            import time
-
             for _ in range(50):
                 job = self.call("GET", f"/api/jobs/{data['job_id']}")[1]
                 if job["state"] != "running":
@@ -319,6 +319,55 @@ class RouteTests(unittest.TestCase):
                 time.sleep(0.1)
             self.assertEqual(job["state"], "done", job["message"])
             self.assertTrue(job["message"].endswith(".zip"))
+
+    def finished_job(self, answer) -> dict:
+        status, data = answer
+        self.assertEqual(status, 202, data)
+        for _ in range(50):
+            job = self.call("GET", f"/api/jobs/{data['job_id']}")[1]
+            if job["state"] != "running":
+                return job
+            time.sleep(0.1)
+        self.fail("the job never finished")
+
+    def test_installing_a_mod_reports_how_it_went(self):
+        self.login()
+        path = f"/api/servers/{self.mine.id}/mods/install"
+        raw = {
+            "id": "V1",
+            "project_id": "P1",
+            "version_number": "1.0",
+            "files": [{"url": "http://x", "filename": "one.jar", "primary": True}],
+        }
+
+        def download_to(_url, dest, on_bytes=None, **_kw):
+            dest.write_text("jar")
+            on_bytes(1, 2)
+
+        with (
+            mock.patch.object(modrinth_client, "get_version", return_value=raw),
+            mock.patch.object(modrinth_client, "get_project", return_value={"title": "One", "slug": "one"}),
+            mock.patch.object(modrinth_client, "resolve_required_dependencies", return_value=[]),
+            mock.patch.object(modrinth_client, "download_to", download_to),
+        ):
+            job = self.finished_job(self.call("POST", path, {"project_id": "P1", "version_id": "V1"}))
+            self.assertEqual((job["state"], job["fraction"], job["message"]), ("done", 1.0, "one.jar"))
+            job = self.finished_job(self.call("POST", path, {"project_id": "OTHER", "version_id": "V1"}))
+            self.assertEqual((job["state"], job["message"]), ("failed", "That version does not exist on Modrinth"))
+        mods = self.call("GET", f"/api/servers/{self.mine.id}/mods")[1]
+        self.assertIn("One", [mod["title"] for mod in mods])
+        # The other tests share this server.
+        self.assertEqual(self.call("DELETE", f"/api/servers/{self.mine.id}/mods/one.jar")[0], 200)
+
+    def test_a_backup_that_fails_says_why(self):
+        self.login("boss", "adminpass")
+        path = f"/api/servers/{self.mine.id}/backup"
+        with mock.patch.object(self.manager, "create_backup", return_value=(False, "disk full")):
+            job = self.finished_job(self.call("POST", path, {"kind": "world"}))
+        self.assertEqual((job["state"], job["message"]), ("failed", "disk full"))
+        with mock.patch.object(self.manager, "create_backup", side_effect=RuntimeError("broken")):
+            job = self.finished_job(self.call("POST", path, {"kind": "world"}))
+        self.assertEqual((job["state"], job["message"]), ("failed", "broken"))
 
     def test_event_stream_relays_console_output(self):
         self.login()

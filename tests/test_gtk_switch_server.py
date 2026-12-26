@@ -365,3 +365,21 @@ class ConnectTabTests(SwitchCase):
         self.assertTrue(self.run_main_loop_until(lambda: not self.view._java_tunnel_in_progress))
         self.assertEqual(self.endpoints(self.a), {})
         self.assertEqual(self.endpoints(self.b), {"java_endpoint": "b.playit.gg:1"})
+
+    def test_servers_on_the_same_port_share_the_new_address(self):
+        other = self.local_server("c")
+        for info, port in ((self.a, 25001), (self.b, 25002), (other, 25001)):
+            (info.server_dir / "server.properties").write_text(f"server-port={port}\n")
+            config = {"secret": "secret", "enabled": True, "setup_complete": True, "java_endpoint": "old.playit.gg:1"}
+            save_playit_config(info.server_dir, config)
+        self.playit._active_server_ids[other.id] = {"endpoint": "old.playit.gg:1", "tunnel_id": "t"}
+        self.view.set_server(self.a, self.manager)
+
+        # What a finished tunnel job does with its result.
+        self.view._propagate_tunnel_endpoint(self.a.id, "java_endpoint", 25001, "new.playit.gg:1")
+
+        self.assertEqual(self.endpoints(other), {"java_endpoint": "new.playit.gg:1"})
+        self.assertEqual(self.playit.get_endpoint_for(other.id), "new.playit.gg:1")
+        self.assertEqual(self.endpoints(self.b), {"java_endpoint": "old.playit.gg:1"})
+        self.assertTrue(self.view._has_other_server_with_tunnel_on_port(self.a.id, "java_endpoint", 25001))
+        self.assertFalse(self.view._has_other_server_with_tunnel_on_port(self.b.id, "java_endpoint", 25002))

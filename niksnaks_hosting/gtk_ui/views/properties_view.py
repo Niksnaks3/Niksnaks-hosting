@@ -356,9 +356,7 @@ class PropertiesView(Gtk.Box):
             return
         idx = self._java_version_row.get_selected()
         java_ver = COMMON_JAVA_VERSIONS[idx] if idx < len(COMMON_JAVA_VERSIONS) else 21
-        self._server_info.java_version = java_ver
-        self._server_manager._save()
-        self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
+        self._server_manager.set_java_version(self._server_info.id, java_ver)
         self._check_restart_banner()
 
     def _check_restart_banner(self) -> None:
@@ -374,9 +372,7 @@ class PropertiesView(Gtk.Box):
     def _save_jvm_args(self) -> None:
         if self._suppress_changes or not self._server_manager or not self._server_info:
             return
-        self._server_info.jvm_args = self._jvm_args_row.get_text().strip()
-        self._server_manager._save()
-        self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
+        self._server_manager.set_jvm_args(self._server_info.id, self._jvm_args_row.get_text().strip())
         self._check_restart_banner()
 
     def _connect_auto_save_signals(self):

@@ -362,8 +362,7 @@ class NiksnaksHostingApplication(Adw.Application):
 
     def _on_quit(self, action, param):
         if self._window:
-            self._window._quit_requested = True
-            self._window.close()
+            self._window.quit()
         else:
             self.quit()
 

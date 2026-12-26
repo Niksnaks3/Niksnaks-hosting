@@ -230,6 +230,11 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def quit(self) -> None:
+        """Close the window for good, also when closing it normally keeps the app running."""
+        self._quit_requested = True
+        self.close()
+
     def _on_close_window(self, action, param):
         self.close()
 

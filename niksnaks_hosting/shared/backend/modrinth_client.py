@@ -288,6 +288,10 @@ def get_version(version_id: str) -> dict[str, Any] | None:
         return data
     return None
 
+def get_version_model(version_id: str) -> ModrinthVersion | None:
+    raw = get_version(version_id)
+    return _version_to_model(raw) if raw else None
+
 def resolve_required_dependencies(
     version_id: str,
     game_version: str,
@@ -315,14 +319,12 @@ def resolve_required_dependencies(
         dep_project_id = str(dep.get("project_id", "")).strip()
 
         if dep_version_id:
-            raw = get_version(dep_version_id)
-            if raw:
-                model = _version_to_model(raw)
-                if model:
-                    has_loader = loader_l in [x.lower() for x in model.loaders]
-                    has_game = (not game_version) or (game_version in model.game_versions)
-                    if has_loader and has_game:
-                        version_obj = model
+            model = get_version_model(dep_version_id)
+            if model:
+                has_loader = loader_l in [x.lower() for x in model.loaders]
+                has_game = (not game_version) or (game_version in model.game_versions)
+                if has_loader and has_game:
+                    version_obj = model
 
         if version_obj is None and dep_project_id:
             version_obj = find_compatible_version(dep_project_id, game_version, loader=loader)

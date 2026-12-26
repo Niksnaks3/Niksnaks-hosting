@@ -202,6 +202,11 @@ class PlayitManager(EventEmitter):
         info = self._active_server_ids.get(server_id)
         return info.get("endpoint", "") if info else ""
 
+    def set_endpoint_for(self, server_id: str, endpoint: str) -> None:
+        """Change the address of a server whose tunnel is up. Does nothing for any other."""
+        if server_id in self._active_server_ids:
+            self._active_server_ids[server_id]["endpoint"] = endpoint
+
     @property
     def server_id(self) -> str | None:
         return next(iter(self._active_server_ids), None)
@@ -712,7 +717,7 @@ class PlayitManager(EventEmitter):
         total = len(self.tunnels["tcp"]) + len(self.tunnels["udp"]) + len(self.tunnels["both"])
         return total < self.max_tunnels
 
-    def _read_server_port(self, server_dir: str) -> int:
+    def read_server_port(self, server_dir: str) -> int:
         default_port = 25565
         try:
             prop_path = Path(server_dir) / "server.properties"
@@ -1004,7 +1009,7 @@ class PlayitManager(EventEmitter):
 
     def _resolve_tunnel_port(self, server_dir: str, protocol: str, bedrock_port: int = 19132) -> int:
         if protocol == "tcp":
-            return self._read_server_port(server_dir)
+            return self.read_server_port(server_dir)
 
         if 1024 <= bedrock_port <= 65535:
             return bedrock_port
@@ -1189,7 +1194,7 @@ class PlayitManager(EventEmitter):
 
         return True, _("{} tunnel deleted").format(display_name)
 
-    def _delete_tunnels_by_port(self, port: int, protocol: str) -> tuple[bool, str]:
+    def delete_tunnels_by_port(self, port: int, protocol: str) -> tuple[bool, str]:
         candidates = self._list_tunnels_for_port(port, protocol)
         if not candidates:
             return True, _("no tunnels to delete")
