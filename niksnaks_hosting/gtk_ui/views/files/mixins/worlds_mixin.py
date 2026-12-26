@@ -16,7 +16,7 @@ from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.utils.constants import LEVEL_TYPE_NAMES, LEVEL_TYPES, is_bedrock
 from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
 
-from ..utils import *
+from ..utils import _world_dimension_dirs
 
 
 class WorldsMixin:

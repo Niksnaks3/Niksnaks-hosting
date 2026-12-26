@@ -14,7 +14,6 @@ from niksnaks_hosting.shared.utils.constants import is_bedrock
 PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
 from .mixins import LocalIpMixin, PlayersMixin, PlayitMixin
-from .utils import *
 
 
 class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):

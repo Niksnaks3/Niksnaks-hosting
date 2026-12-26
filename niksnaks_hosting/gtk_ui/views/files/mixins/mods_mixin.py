@@ -15,7 +15,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.shared.backend.mod_installer import ModState, find_jar
 
-from ..utils import *
+from ..utils import _format_size, _open_uri
 
 
 class ModsMixin:

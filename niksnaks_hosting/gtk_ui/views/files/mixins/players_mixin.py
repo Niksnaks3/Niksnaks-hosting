@@ -17,8 +17,6 @@ from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.shared.utils.net import make_ssl_context
 
-from ..utils import *
-
 _SSL_CONTEXT = make_ssl_context()
 
 class PlayersMixin:

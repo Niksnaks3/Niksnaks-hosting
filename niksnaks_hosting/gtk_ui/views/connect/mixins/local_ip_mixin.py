@@ -13,7 +13,6 @@ from niksnaks_hosting.shared.utils.constants import DEFAULT_SERVER_PORT, is_bedr
 
 PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
-from ..utils import *
 
 
 class LocalIpMixin:

@@ -15,7 +15,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name
 
-from ..utils import *
+from ..utils import _format_compact_count, _format_size, _open_uri
 
 CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
 

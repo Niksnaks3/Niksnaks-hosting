@@ -26,7 +26,7 @@ from niksnaks_hosting.shared.utils.deletion import (
 )
 
 from .mixins import BackupsMixin, CurseForgeMixin, ModrinthMixin, ModsMixin, PlayersMixin, WorldsMixin
-from .utils import *
+from .utils import _format_size, _is_descendant_of, _open_path, _open_uri, _world_dimension_dirs, _world_dirs
 
 
 class FilesView(Gtk.Box, BackupsMixin, ModsMixin, PlayersMixin, ModrinthMixin, CurseForgeMixin, WorldsMixin):

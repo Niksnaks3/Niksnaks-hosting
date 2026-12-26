@@ -24,7 +24,7 @@ from niksnaks_hosting.shared.utils.constants import (
 
 PLAYIT_DASHBOARD_URL = "https://playit.gg/account/tunnels"
 
-from ..utils import *
+from ..utils import _open_uri
 
 
 class PlayitMixin:

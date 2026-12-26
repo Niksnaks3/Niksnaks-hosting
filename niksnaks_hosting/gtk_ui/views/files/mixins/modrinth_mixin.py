@@ -15,7 +15,7 @@ from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
 from niksnaks_hosting.shared.backend import mod_installer
 from niksnaks_hosting.shared.utils.constants import LOADER_FABRIC, get_loader_display_name, normalize_loader
 
-from ..utils import *
+from ..utils import _format_compact_count, _open_uri
 
 
 class ModrinthMixin:
