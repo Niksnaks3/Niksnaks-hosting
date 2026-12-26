@@ -14,6 +14,7 @@ from niksnaks_hosting.gtk_ui.dialogs.manage_playit_tunnel import ManagePlayitTun
 from niksnaks_hosting.gtk_ui.dialogs.playit_setup import PlayitSetupDialog
 from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config, save_playit_config
+from niksnaks_hosting.shared.backend.playit_manager import TunnelDeletion
 from niksnaks_hosting.shared.utils.constants import (
     BEDROCK_DEFAULT_PORT,
     get_loader_display_name,
@@ -912,7 +913,7 @@ class PlayitMixin:
             secret = str(self._cfg.get("secret", "")).strip()
 
             def run():
-                ok, msg = self._server_manager.playit_manager.delete_java_tunnel(
+                outcome, msg = self._server_manager.playit_manager.delete_java_tunnel(
                     server_dir,
                     secret=secret,
                     auto_install=True,
@@ -920,15 +921,15 @@ class PlayitMixin:
 
                 def ui_done():
                     self._java_tunnel_in_progress = False
-                    if ok or "No java tunnel found" in str(msg):
+                    if outcome is not TunnelDeletion.FAILED:
                         self._save_tunnel_endpoint(info, "java_endpoint", "")
                         java_port = self._server_manager.playit_manager.read_server_port(server_dir)
                         self._propagate_tunnel_endpoint(info.id, "java_endpoint", java_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
-                    if ok:
+                    if outcome is TunnelDeletion.DELETED:
                         self._toast(msg)
-                    elif "No java tunnel found" in str(msg):
+                    elif outcome is TunnelDeletion.MISSING:
                         self._toast(_("Java tunnel already missing"))
                     else:
                         self._alert(_("Could not delete Java tunnel"), msg)
@@ -963,7 +964,7 @@ class PlayitMixin:
             port = self._bedrock_tunnel_port(info)
 
             def run():
-                ok, msg = self._server_manager.playit_manager.delete_bedrock_tunnel(
+                outcome, msg = self._server_manager.playit_manager.delete_bedrock_tunnel(
                     server_dir,
                     secret=secret,
                     auto_install=True,
@@ -972,15 +973,15 @@ class PlayitMixin:
 
                 def ui_done():
                     self._bedrock_in_progress = False
-                    if ok or "No bedrock tunnel found" in str(msg):
+                    if outcome is not TunnelDeletion.FAILED:
                         self._save_tunnel_endpoint(info, "bedrock_endpoint", "")
                         br_port = self._server_manager.get_bedrock_port(info.id)
                         self._propagate_tunnel_endpoint(info.id, "bedrock_endpoint", br_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
-                    if ok:
+                    if outcome is TunnelDeletion.DELETED:
                         self._toast(msg)
-                    elif "No bedrock tunnel found" in str(msg):
+                    elif outcome is TunnelDeletion.MISSING:
                         self._toast(_("Bedrock tunnel already missing"))
                     else:
                         self._alert(_("Could not delete Bedrock tunnel"), msg)
@@ -1015,7 +1016,7 @@ class PlayitMixin:
             port = self._server_manager.get_voicechat_port(info.id)
 
             def run():
-                ok, msg = self._server_manager.playit_manager.delete_voicechat_tunnel(
+                outcome, msg = self._server_manager.playit_manager.delete_voicechat_tunnel(
                     server_dir,
                     secret=secret,
                     auto_install=True,
@@ -1024,15 +1025,15 @@ class PlayitMixin:
 
                 def ui_done():
                     self._voicechat_in_progress = False
-                    if ok or "No voice chat tunnel found" in str(msg):
+                    if outcome is not TunnelDeletion.FAILED:
                         self._save_tunnel_endpoint(info, "voicechat_endpoint", "")
                         vc_port = self._server_manager.get_voicechat_port(info.id)
                         self._propagate_tunnel_endpoint(info.id, "voicechat_endpoint", vc_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
-                    if ok:
+                    if outcome is TunnelDeletion.DELETED:
                         self._toast(msg)
-                    elif "No voice chat tunnel found" in str(msg):
+                    elif outcome is TunnelDeletion.MISSING:
                         self._toast(_("Voice Chat tunnel already missing"))
                     else:
                         self._alert(_("Could not delete Voice Chat tunnel"), msg)

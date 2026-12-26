@@ -8,7 +8,7 @@ from tempfile import mkdtemp
 from types import SimpleNamespace
 from unittest import mock
 
-from niksnaks_hosting.shared.backend.playit_manager import PlayitManager
+from niksnaks_hosting.shared.backend.playit_manager import PlayitManager, TunnelDeletion
 
 
 class DeleteTunnelTests(unittest.TestCase):
@@ -53,9 +53,9 @@ class DeleteTunnelTests(unittest.TestCase):
         self.assertEqual(self.announced, ["by-id", "by-name"])
 
     def test_deleting_a_servers_tunnel(self):
-        ok, message = self.playit.delete_java_tunnel(self.server_dir)
+        outcome, message = self.playit.delete_java_tunnel(self.server_dir)
 
-        self.assertEqual((ok, message), (True, "Java tunnel deleted"))
+        self.assertEqual((outcome, message), (TunnelDeletion.DELETED, "Java tunnel deleted"))
         self.assert_both_forgotten()
 
     def test_deleting_by_port(self):
@@ -78,10 +78,10 @@ class DeleteTunnelTests(unittest.TestCase):
         self.undeletable = {"t1", "t2"}
         before = self.active()
 
-        self.assertEqual(self.playit.delete_java_tunnel(self.server_dir), (False, "Failed to delete java tunnel"))
+        self.assertEqual(self.playit.delete_java_tunnel(self.server_dir)[0], TunnelDeletion.FAILED)
         self.assertEqual(self.active(), before)
         self.assertEqual(self.announced, [])
 
     def test_a_missing_tunnel_is_reported(self):
         self.tunnels = []
-        self.assertEqual(self.playit.delete_java_tunnel(self.server_dir), (False, "No java tunnel found"))
+        self.assertEqual(self.playit.delete_java_tunnel(self.server_dir)[0], TunnelDeletion.MISSING)

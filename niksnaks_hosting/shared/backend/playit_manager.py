@@ -11,6 +11,7 @@ import threading
 import time
 import urllib.request
 from datetime import datetime as dt
+from enum import Enum, auto
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,12 @@ def _split_endpoint(endpoint: str) -> tuple[str, int | None]:
     except ValueError:
         port = None
     return host.strip(), port
+
+class TunnelDeletion(Enum):
+    DELETED = auto()
+    MISSING = auto()
+    FAILED = auto()
+
 
 class PlayitManager(EventEmitter):
     setup_url = "https://playit.gg/account/setup/wizard/new-account/third-party/third-party-code?partner=hosty"
@@ -1154,10 +1161,10 @@ class PlayitManager(EventEmitter):
         bedrock_port: int = 19132,
         voicechat_port: int = 24454,
         tunnel_kind: str = "",
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         ok, msg = self._ensure_api_ready(secret=secret, auto_install=auto_install)
         if not ok:
-            return False, msg
+            return TunnelDeletion.FAILED, msg
 
         if tunnel_kind == "voicechat":
             port = voicechat_port if 1024 <= voicechat_port <= 65535 else 24454
@@ -1168,13 +1175,13 @@ class PlayitManager(EventEmitter):
 
         candidates = self._list_tunnels_for_port(port, protocol)
         if not candidates:
-            return False, _("No {} tunnel found").format(display_name.lower())
+            return TunnelDeletion.MISSING, _("No {} tunnel found").format(display_name.lower())
 
         deleted_any, _ids = self._delete_tunnels(candidates)
         if not deleted_any:
-            return False, _("Failed to delete {} tunnel").format(display_name.lower())
+            return TunnelDeletion.FAILED, _("Failed to delete {} tunnel").format(display_name.lower())
 
-        return True, _("{} tunnel deleted").format(display_name)
+        return TunnelDeletion.DELETED, _("{} tunnel deleted").format(display_name)
 
     def delete_tunnels_by_port(self, port: int, protocol: str) -> tuple[bool, str]:
         candidates = self._list_tunnels_for_port(port, protocol)
@@ -1221,7 +1228,7 @@ class PlayitManager(EventEmitter):
         server_dir: str,
         secret: str = "",
         auto_install: bool = False,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "tcp",
@@ -1271,7 +1278,7 @@ class PlayitManager(EventEmitter):
         secret: str = "",
         auto_install: bool = False,
         bedrock_port: int = 19132,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "udp",
@@ -1323,7 +1330,7 @@ class PlayitManager(EventEmitter):
         secret: str = "",
         auto_install: bool = False,
         voicechat_port: int = 24454,
-    ) -> tuple[bool, str]:
+    ) -> tuple[TunnelDeletion, str]:
         return self._delete_tunnel_for_protocol(
             server_dir,
             "udp",

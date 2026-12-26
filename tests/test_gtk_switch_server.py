@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import threading
 import uuid
@@ -14,6 +15,7 @@ from niksnaks_hosting.shared.backend import curseforge_client, modrinth_client
 from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.backend.modrinth_client import ModrinthVersion
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config, save_playit_config
+from niksnaks_hosting.shared.backend.playit_manager import TunnelDeletion
 from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerManager
 from tests.fake_host import FakeHost
 from tests.gtk_case import AnsweringDialog, GtkCase
@@ -349,7 +351,7 @@ class ConnectTabTests(ConnectTabCase):
             save_playit_config(info.server_dir, {**config, "java_endpoint": f"{info.name}.playit.gg:1"})
         self.view.set_server(self.a, self.manager)
         self.answer_dialogs(playit_mixin, "delete")
-        self.patch(self.playit, "delete_java_tunnel", self.after_switch((True, "deleted")))
+        self.patch(self.playit, "delete_java_tunnel", self.after_switch((TunnelDeletion.DELETED, "deleted")))
         self.view._on_delete_java_tunnel()
 
         self.switch()
@@ -390,6 +392,7 @@ class RemotePollTests(SwitchCase):
 
 class DeleteTunnelTests(ConnectTabCase):
     KINDS = {"java": "Java", "bedrock": "Bedrock", "voicechat": "Voice Chat"}
+    POLISH = {"No {} tunnel found": "Nie znaleziono tunelu {}", "Voice Chat": "Czat głosowy"}
 
     def setUp(self):
         super().setUp()
@@ -421,3 +424,26 @@ class DeleteTunnelTests(ConnectTabCase):
             self.delete(kind)
 
         self.assertEqual(looked_at, [(25001, "tcp"), (19140, "udp"), (24460, "udp")])
+
+    def test_a_tunnel_playit_no_longer_has_is_cleared_in_every_language(self):
+        self.patch(self.playit, "_list_tunnels_for_port", lambda *_a: [])
+        for language, translations in (("English", {}), ("Polish", self.POLISH)):
+            self.patch(builtins, "_", lambda text, known=translations: known.get(text, text))
+            for kind, name in self.KINDS.items():
+                with self.subTest(f"{name} in {language}"):
+                    self.delete(kind)
+
+                    self.assertEqual(self.alerts, [])
+                    self.assertEqual(self.toasts, [f"{name} tunnel already missing"])
+                    self.assertEqual(self.endpoints(self.a), {})
+
+    def test_a_tunnel_playit_will_not_delete_keeps_its_address(self):
+        self.patch(self.playit, "_list_tunnels_for_port", lambda *_a: [SimpleNamespace(id="t", hostname="h")])
+        self.patch(self.playit, "_delete_tunnel", lambda _tunnel: False)
+        for kind, name in self.KINDS.items():
+            with self.subTest(name):
+                self.delete(kind)
+
+                self.assertEqual(self.alerts, [f"Could not delete {name} tunnel"])
+                self.assertEqual(self.endpoints(self.a), {f"{kind}_endpoint": "a.playit.gg:1"})
+                save_playit_config(self.a.server_dir, {**load_playit_config(self.a.server_dir), f"{kind}_endpoint": ""})
