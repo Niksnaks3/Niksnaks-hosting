@@ -976,8 +976,8 @@ class ServerManager(EventEmitter):
         was_running = bool(process and process.is_running)
         if backup == "off":
             if was_running:
-                self.restart_server(server_id)
-                return True, _("Restarted")
+                ok, message = self._restart_and_wait(server_id)
+                return ok, message or _("Restarted")
             return True, ""
 
         # A web panel job can have claimed the server since the check above.
@@ -2702,15 +2702,22 @@ class ServerManager(EventEmitter):
 
     def restart_server(self, server_id: str) -> None:
         """Stop, wait for the world to be saved, then start again -- on a worker thread."""
+        threading.Thread(
+            target=self._restart_and_wait, args=(server_id,), daemon=True, name=f"restart-{server_id}"
+        ).start()
+
+    def _restart_and_wait(self, server_id: str) -> tuple[bool, str]:
+        """restart_server's work, for a caller already on a worker thread. Says why when it fails."""
         process = self.get_process(server_id)
         if not process:
-            return
-
-        def worker() -> None:
+            return False, _("Server not found.")
+        if process.is_remote:
+            if not process.stop_on_host_and_wait():
+                return False, _("The server could not be stopped, so it was not restarted.")
+        else:
             process.stop_and_wait()
-            self.start_server(server_id)
-
-        threading.Thread(target=worker, daemon=True, name=f"restart-{server_id}").start()
+        refusal = self.start_server(server_id)
+        return (False, refusal.message) if refusal else (True, "")
 
     def _port_refusal(self, port_type: str, port: int, server_id: str, own_port: bool = False) -> StartRefusal:
         holder = self.running_server_name_on_port(port_type, port, server_id)

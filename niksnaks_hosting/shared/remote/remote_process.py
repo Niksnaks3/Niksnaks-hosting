@@ -245,7 +245,7 @@ class RemoteServerProcess(ServerProcess):
             self.status = ServerStatus.STOPPED
             return
 
-        self._stopping.clear()
+        self._stopping = threading.Event()
         # Ask once up front rather than leaving the pid blank until the first poll:
         # the performance view wants it as soon as the server appears to be running.
         try:
@@ -360,6 +360,23 @@ class RemoteServerProcess(ServerProcess):
         """
         return True
 
+    def stop_on_host_and_wait(self) -> bool:
+        """Stop the server on its host and block until it is down, as a restart needs.
+
+        stop_and_wait is the one quitting calls, and leaves the server alone. Returns
+        False when the server is still up, or when the host cannot say that it is not.
+        """
+        self.stop()
+        while self._status == ServerStatus.STOPPING:
+            time.sleep(0.2)
+        if self.is_active:
+            return False
+        try:
+            return not self.service.state().active
+        except Exception as e:
+            self._note_unreachable(e)
+            return False
+
     def kill(self) -> None:
         def worker() -> None:
             try:
@@ -415,6 +432,8 @@ class RemoteServerProcess(ServerProcess):
 
     # -------------------------------------------------------------------- output
     def _start_console_reader(self, tail_lines: int = 0) -> None:
+        stopping = self._stopping
+
         def reader() -> None:
             try:
                 channel = self.service.follow_console(tail_lines=tail_lines)
@@ -425,7 +444,7 @@ class RemoteServerProcess(ServerProcess):
             self._console_channel = channel
             pending = ""
             try:
-                while not self._stopping.is_set():
+                while not stopping.is_set():
                     if channel.recv_ready():
                         chunk = channel.recv(65536).decode("utf-8", errors="replace")
                         if not chunk:
@@ -462,11 +481,14 @@ class RemoteServerProcess(ServerProcess):
 
     def _start_state_watch(self) -> None:
         """Notice a server that stopped without the app asking it to."""
+        # Every run of the server has an event of its own. A restart begins the next run
+        # while this watcher is still asleep, and it has to see that its own run is over.
+        stopping = self._stopping
 
         def watcher() -> None:
-            while not self._stopping.is_set():
+            while not stopping.is_set():
                 time.sleep(STATE_POLL_SECONDS)
-                if self._stopping.is_set() or self._status == ServerStatus.STOPPED:
+                if stopping.is_set() or self._status == ServerStatus.STOPPED:
                     return
                 if self._foreign:
                     # There is no unit/task behind this process to ask about itself, so
@@ -504,7 +526,7 @@ class RemoteServerProcess(ServerProcess):
                 self._finish_stopped()
                 return
 
-        self._watch_thread = threading.Thread(target=watcher, daemon=True)
+        self._watch_thread = threading.Thread(target=watcher, daemon=True, name=f"watch-{self.server_id}")
         self._watch_thread.start()
 
     def _console_reaches_server(self) -> bool:
@@ -660,7 +682,7 @@ class RemoteServerProcess(ServerProcess):
 
         self._pid = pid
         self.status = ServerStatus.RUNNING
-        self._stopping.clear()
+        self._stopping = threading.Event()
         self._claim_ownership()
         if self._foreign:
             self._emit_output(
