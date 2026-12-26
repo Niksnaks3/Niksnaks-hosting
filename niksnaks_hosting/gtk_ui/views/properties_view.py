@@ -49,6 +49,9 @@ class PropertiesView(Gtk.Box):
         self.set_hexpand(True)
         self.set_vexpand(True)
         self._config: ConfigManager | None = None
+        # The config whose values the fields hold. Behind _config while a server on
+        # another computer has not answered yet, and until then nothing may be saved.
+        self._shown_config: ConfigManager | None = None
         self._server_manager: ServerManager | None = None
         self._server_info: ServerInfo | None = None
         self._java_widgets: dict = {}
@@ -459,6 +462,7 @@ class PropertiesView(Gtk.Box):
         adj = Gtk.Adjustment(value=default, lower=min_val, upper=max_val, step_increment=1, page_increment=10)
         row = Adw.SpinRow(title=title, adjustment=adj)
         row._prop_key = key
+        row._prop_default = default
         group.add(row)
         return row
 
@@ -468,6 +472,7 @@ class PropertiesView(Gtk.Box):
             row.set_subtitle(subtitle)
         row.set_active(default)
         row._prop_key = key
+        row._prop_default = default
         group.add(row)
         return row
 
@@ -514,6 +519,9 @@ class PropertiesView(Gtk.Box):
                     version_text += f" ({self._server_info.loader_version})"
             self._version_row.set_subtitle(version_text)
 
+        self._populate_server_record()
+        if self._shown_config is not config:
+            self._set_property_fields_sensitive(False)
         self._load_config_then_populate(config)
         self._populate_java_settings()
         self._refresh_upgrade_button()
@@ -1101,7 +1109,8 @@ class PropertiesView(Gtk.Box):
 
         Off the main thread for a server on another computer, and never at the cost of
         the page: a machine that is not answering leaves the fields as they were rather
-        than blanking every one of them.
+        than blanking every one of them. Fields that still hold another server's values
+        stay locked until this one has answered.
         """
         if not config:
             return
@@ -1125,10 +1134,12 @@ class PropertiesView(Gtk.Box):
 
         self._suppress_changes = False
 
-    def _populate(self):
-        if not self._config:
-            return
+    def _set_property_fields_sensitive(self, sensitive: bool) -> None:
+        for widget in self._widgets.values():
+            widget.set_sensitive(sensitive)
 
+    def _populate_server_record(self) -> None:
+        """Show what this app keeps about the server itself, which needs no answer from its host."""
         self._suppress_changes = True
 
         if self._ram_row and self._server_info:
@@ -1148,15 +1159,24 @@ class PropertiesView(Gtk.Box):
             self._daily_minute.set_value(int(minute))
             self._daily_backup_row.set_sensitive(not info.is_remote)
 
+        self._suppress_changes = False
+
+    def _populate(self):
+        if not self._config:
+            return
+
+        self._populate_server_record()
+        self._suppress_changes = True
+
         for key, widget in self._widgets.items():
             if isinstance(widget, Adw.EntryRow):
                 val = self._config.get(key, "")
                 widget.set_text(val)
             elif isinstance(widget, Adw.SpinRow):
-                val = self._config.get_int(key, int(widget.get_adjustment().get_value()))
+                val = self._config.get_int(key, widget._prop_default)
                 widget.set_value(val)
             elif isinstance(widget, Adw.SwitchRow):
-                val = self._config.get_bool(key, widget.get_active())
+                val = self._config.get_bool(key, widget._prop_default)
                 widget.set_active(val)
             elif isinstance(widget, Adw.ComboRow):
                 options = widget._options
@@ -1178,6 +1198,8 @@ class PropertiesView(Gtk.Box):
                         widget.set_selected(0)
 
         self._saved_port = self._config.get_int("server-port", self._default_port())
+        self._shown_config = self._config
+        self._set_property_fields_sensitive(True)
 
         self._suppress_changes = False
 
@@ -1245,6 +1267,29 @@ class PropertiesView(Gtk.Box):
         if not self._config:
             return
 
+        properties_shown = self._shown_config is self._config
+        if properties_shown:
+            self._write_property_fields()
+            self._warn_on_port_conflict()
+
+        running = False
+        if self._server_manager and self._server_info and self._ram_row:
+            ram_mb = int(self._ram_row.get_value())
+            if ram_mb != int(self._server_info.ram_mb):
+                self._server_manager.update_server_ram(self._server_info.id, ram_mb)
+
+            process = self._server_manager.get_process(self._server_info.id)
+            if process:
+                if properties_shown:
+                    process.set_max_players(self._config.get_int("max-players", 20))
+                running = bool(process.is_running)
+
+        if self._server_manager and self._server_info:
+            self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
+
+        self._banner.set_revealed(running)
+
+    def _write_property_fields(self) -> None:
         for key, widget in self._widgets.items():
             if isinstance(widget, Adw.EntryRow):
                 self._config.set_value(key, widget.get_text())
@@ -1269,19 +1314,3 @@ class PropertiesView(Gtk.Box):
                     self._config.set_value(key, val)
 
         self._config.save()
-        self._warn_on_port_conflict()
-        running = False
-        if self._server_manager and self._server_info and self._ram_row:
-            ram_mb = int(self._ram_row.get_value())
-            if ram_mb != int(self._server_info.ram_mb):
-                self._server_manager.update_server_ram(self._server_info.id, ram_mb)
-
-            process = self._server_manager.get_process(self._server_info.id)
-            if process:
-                process.set_max_players(self._config.get_int("max-players", 20))
-                running = bool(process.is_running)
-
-        if self._server_manager and self._server_info:
-            self._server_manager.emit_on_main_thread("server-changed", self._server_info.id)
-
-        self._banner.set_revealed(running)
