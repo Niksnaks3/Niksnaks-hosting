@@ -12,19 +12,24 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # Fedora packages a GTK, libadwaita and Python that are recent enough for the app.
+    container: registry.fedoraproject.org/fedora:43
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Install the libraries the backend uses
-        run: pip install ruff requests psutil pillow tomlkit paramiko certifi
+      - name: Install GTK and the libraries the app uses
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False
+          gtk4 libadwaita python3-gobject gobject-introspection xorg-x11-server-Xvfb
+          python3-requests python3-psutil python3-pillow python3-tomlkit python3-paramiko
+          python3-pip openssh-clients unzip
 
       - name: Lint
-        run: ruff check .
+        run: |
+          pip install ruff
+          ruff check .
 
-      # The tests cover shared/ and web/, which run without GTK.
       - name: Test
-        run: python -m unittest
+        env:
+          REQUIRE_GTK: "1"
+        run: xvfb-run -a python3 -m unittest

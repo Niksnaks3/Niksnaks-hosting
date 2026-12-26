@@ -267,7 +267,8 @@ the background — and stops when you quit.
 
 ## 🛠 Development
 
-**Ruff** (line length 120, `py313`) checks the code, and the tests need no GTK:
+**Ruff** (line length 120, `py313`) checks the code. The tests of `gtk_ui/` need a display and are
+skipped without one:
 
 ```bash
 ruff check .
@@ -337,7 +338,7 @@ niksnaks_hosting/
     │                      # download_manager, playit_manager, bedrock_manager, …
     ├── remote/            # SSH hosts: key auth, Windows/Linux ops, adoption
     └── core/              # event bus
-tests/                     # unittest suite for shared/ and web/
+tests/                     # unittest suite
 po/                        # Translations (.pot, .po, LINGUAS, POTFILES)
 packaging/                 # Flatpak, Linux desktop files, Windows installer
 meson.build                # Build definition

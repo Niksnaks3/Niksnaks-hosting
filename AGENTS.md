@@ -10,8 +10,8 @@ ruff check .
 python -m unittest
 ```
 
-The tests cover `shared/` and `web/`. Nothing tests `gtk_ui/`, so open the app and use
-the screen you changed. `tests/__init__.py` gives the tests a throwaway data folder. To
+The tests cover `shared/` and `web/` well and `gtk_ui/` barely, so open the app and use
+the screen you changed. Tests of widgets extend `GtkCase` from `tests/gtk_case.py`. `tests/__init__.py` gives the tests a throwaway data folder. To
 run the app itself without touching real servers, set `NIKSNAKS_HOSTING_DATA_DIR` to an
 empty folder first.
 
