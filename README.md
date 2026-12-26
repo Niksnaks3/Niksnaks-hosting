@@ -267,11 +267,14 @@ the background — and stops when you quit.
 
 ## 🛠 Development
 
-**Ruff** (line length 120, `py313`) and **mypy** check the code:
+**Ruff** (line length 120, `py313`) checks the code, and the tests need no GTK:
 
 ```bash
 ruff check .
+python -m unittest
 ```
+
+GitHub Actions runs both on every pull request ([`checks.yml`](.github/workflows/checks.yml)).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow before opening a patch.
 
@@ -334,6 +337,7 @@ niksnaks_hosting/
     │                      # download_manager, playit_manager, bedrock_manager, …
     ├── remote/            # SSH hosts: key auth, Windows/Linux ops, adoption
     └── core/              # event bus
+tests/                     # unittest suite for shared/ and web/
 po/                        # Translations (.pot, .po, LINGUAS, POTFILES)
 packaging/                 # Flatpak, Linux desktop files, Windows installer
 meson.build                # Build definition

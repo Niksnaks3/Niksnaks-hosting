@@ -4,7 +4,7 @@
 
 1. Create a branch for your changes.
 2. Make your changes, keep them focused on one thing.
-3. Run lint and type checks.
+3. Run `ruff check .` and `python -m unittest`.
 4. Submit your patch for review.
 
 ## Translations
