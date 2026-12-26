@@ -528,7 +528,9 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         return tuple(snapshot)
 
     def _build_disabled_snapshot(self) -> tuple[tuple[str, str, str], ...]:
-        if not self._server_manager or not self._server_info:
+        # Asked every second, so not over the network. Only a version update moves things
+        # aside, and this app does not do those for a server on another computer.
+        if not self._server_manager or not self._server_info or self._server_info.is_remote:
             return tuple()
         try:
             data = self._server_manager.get_incompatible_components(self._server_info.id)

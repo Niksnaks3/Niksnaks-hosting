@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import threading
 from pathlib import Path
 
@@ -13,6 +12,7 @@ from gi.repository import Adw, Gdk, GLib
 
 from niksnaks_hosting.gtk_ui.dialogs.manage_playit_tunnel import ManagePlayitTunnelDialog
 from niksnaks_hosting.gtk_ui.dialogs.playit_setup import PlayitSetupDialog
+from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config, save_playit_config
 from niksnaks_hosting.shared.utils.constants import (
     BEDROCK_DEFAULT_PORT,
@@ -1083,53 +1083,6 @@ class PlayitMixin:
                 return version
         return None
 
-    def _record_tunnel_installed_mod(self, info, project_id: str, title: str, version) -> None:
-        state_path = info.server_dir / ".niksnaks-hosting-mod-installs.json"
-        try:
-            data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-            mods = data.get("mods") if isinstance(data.get("mods"), dict) else {}
-            mods[str(project_id)] = {
-                "title": str(title),
-                "version_id": str(version.version_id),
-                "version_number": str(version.version_number),
-                "filename": str(version.filename),
-            }
-            state_path.write_text(json.dumps({"mods": mods}, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-
-    def _record_tunnel_dependency_installs(self, info, parent_filename: str, dep_versions: list) -> None:
-        parent_key = str(parent_filename or "").strip().lower()
-        if not parent_key:
-            return
-        state_path = info.server_dir / ".niksnaks-hosting-mod-dependencies.json"
-        try:
-            data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
-            req = data.get("required_by") if isinstance(data.get("required_by"), dict) else {}
-            for dep in dep_versions:
-                dep_key = str(getattr(dep, "filename", "") or "").strip().lower()
-                if not dep_key or dep_key == parent_key:
-                    continue
-                parents = set(req.get(dep_key, []))
-                parents.add(parent_key)
-                req[dep_key] = sorted(parents)
-
-                dep_project_id = str(getattr(dep, "project_id", "") or "").strip()
-                dep_title = str(
-                    getattr(dep, "title", "") or getattr(dep, "name", "") or dep_project_id or dep_key
-                ).strip()
-                dep_filename = str(getattr(dep, "filename", "") or "").strip()
-                if dep_project_id and dep_filename:
-                    self._record_tunnel_installed_mod(
-                        info,
-                        dep_project_id,
-                        dep_title or dep_project_id,
-                        dep,
-                    )
-            state_path.write_text(json.dumps({"required_by": req}, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-
     def _install_tunnel_mod(self, info, project_id: str, title: str) -> tuple[bool, str]:
         from niksnaks_hosting.shared.backend import modrinth_client
 
@@ -1161,8 +1114,11 @@ class PlayitMixin:
         if str(version.filename).lower() not in installed_names:
             modrinth_client.download_to(version.download_url, mods_dir / version.filename)
 
-        self._record_tunnel_installed_mod(info, version.project_id or project_id, title, version)
-        self._record_tunnel_dependency_installs(info, version.filename, deps)
+        state = ModState(info.server_dir)
+        state.record_mod(
+            version.project_id or project_id, title, version.version_id, version.filename, version.version_number
+        )
+        state.record_dependencies(version.filename, deps)
 
         playit = self._server_manager.playit_manager
         if project_id == "geyser":
@@ -1170,8 +1126,6 @@ class PlayitMixin:
         elif project_id == "floodgate":
             playit.configure_floodgate_mod(info.server_dir)
         elif project_id == "simple-voice-chat":
-            from niksnaks_hosting.shared.backend.playit_config import load_playit_config
-
             vc_cfg = load_playit_config(info.server_dir)
             vc_port = int(vc_cfg.get("voicechat_port", 24454))
             playit.configure_voicechat_mod(

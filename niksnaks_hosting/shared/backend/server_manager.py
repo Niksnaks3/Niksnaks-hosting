@@ -21,6 +21,7 @@ from niksnaks_hosting.shared.backend.bedrock_manager import (
 from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.backend.download_manager import DownloadManager
 from niksnaks_hosting.shared.backend.java_manager import JavaManager
+from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config
 from niksnaks_hosting.shared.backend.playit_manager import PlayitManager
 from niksnaks_hosting.shared.backend.preferences_manager import PreferencesManager
@@ -235,6 +236,12 @@ def _paths_overlap(a: Path, b: Path) -> bool:
         return False
     a, b = a.resolve(), b.resolve()
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def _must_be_saved(saved: bool) -> None:
+    """An update whose record could not be written has to count as failed."""
+    if not saved:
+        raise OSError(_("The record of installed mods could not be saved."))
 
 
 class RuntimeSwapError(Exception):
@@ -1467,19 +1474,6 @@ class ServerManager(EventEmitter):
         where = info.host.name if info.is_remote else _("this computer")
         return True, _("Installed Bedrock server {} for {}.").format(option.version, where)
 
-    def _json_file(self, path: Path) -> dict:
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
-
-    def _write_json_file(self, path: Path, data: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-
     def _server_datapacks_dir(self, root: Path) -> Path:
         world_name = self._configured_level_name(root)
         return root / world_name / "datapacks"
@@ -1540,54 +1534,16 @@ class ServerManager(EventEmitter):
     def is_version_after(cls, candidate: str, current: str) -> bool:
         return cls.version_sort_key(candidate) > cls.version_sort_key(current)
 
-    def _tracked_mod_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-mod-installs.json")
-        return data.get("mods") if isinstance(data.get("mods"), dict) else {}
-
-    def _tracked_modpack_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-modpacks.json")
-        return data.get("installed_projects") if isinstance(data.get("installed_projects"), dict) else {}
-
-    def _tracked_datapack_state(self, root: Path) -> dict:
-        data = self._json_file(root / ".niksnaks-hosting-datapack-installs.json")
-        return data.get("datapacks") if isinstance(data.get("datapacks"), dict) else {}
-
-    def _tracked_mod_dependency_state(self, root: Path) -> dict[str, list[str]]:
-        data = self._json_file(root / ".niksnaks-hosting-mod-dependencies.json")
-        req = data.get("required_by") if isinstance(data.get("required_by"), dict) else {}
-        cleaned: dict[str, list[str]] = {}
-        for dep_name, parents in req.items():
-            dep_key = Path(str(dep_name or "")).name.casefold()
-            if not dep_key or not isinstance(parents, list):
-                continue
-            parent_keys = sorted(
-                {Path(str(parent or "")).name.casefold() for parent in parents if Path(str(parent or "")).name}
-            )
-            if parent_keys:
-                cleaned[dep_key] = parent_keys
-        return cleaned
-
-    def _write_mod_dependency_state(self, root: Path, required_by: dict[str, list[str]]) -> None:
-        cleaned = {
-            Path(str(dep)).name.casefold(): sorted(
-                {Path(str(parent)).name.casefold() for parent in parents if Path(str(parent)).name}
-            )
-            for dep, parents in required_by.items()
-            if Path(str(dep)).name and parents
-        }
-        cleaned = {dep: parents for dep, parents in cleaned.items() if parents}
-        self._write_json_file(root / ".niksnaks-hosting-mod-dependencies.json", {"required_by": cleaned})
-
     def _replace_mod_dependency_parent(
         self,
-        root: Path,
+        records: ModState,
         old_parent_filename: str,
         new_parent_filename: str,
         dep_versions: list,
     ) -> tuple[set[str], set[str]]:
         old_parent = Path(str(old_parent_filename or "")).name.casefold()
         new_parent = Path(str(new_parent_filename or "")).name.casefold()
-        state = self._tracked_mod_dependency_state(root)
+        state = records.read_dependencies()["required_by"]
         old_dep_names = {dep_name for dep_name, parents in state.items() if old_parent and old_parent in parents}
 
         for dep_name, parents in list(state.items()):
@@ -1608,7 +1564,7 @@ class ServerManager(EventEmitter):
                 parents.add(new_parent)
                 state[dep_name] = sorted(parents)
 
-        self._write_mod_dependency_state(root, state)
+        _must_be_saved(records.write_dependencies({"required_by": state}))
         return old_dep_names, new_dep_names
 
     def _remove_orphaned_dependency_files(self, root: Path, dependency_names: set[str]) -> None:
@@ -1617,7 +1573,7 @@ class ServerManager(EventEmitter):
         mods_dir = root / "mods"
         if not mods_dir.is_dir():
             return
-        state = self._tracked_mod_dependency_state(root)
+        state = ModState(root).read_dependencies()["required_by"]
         for dep_name in dependency_names:
             if state.get(dep_name):
                 continue
@@ -1658,6 +1614,7 @@ class ServerManager(EventEmitter):
         from niksnaks_hosting.shared.backend import modrinth_client
 
         root = info.server_dir
+        records = ModState(root)
         loader = normalize_loader(loader_type) if loader_type else info.loader_type
         plan = {
             "compatible": {"mods": [], "modpacks": [], "datapacks": []},
@@ -1682,7 +1639,7 @@ class ServerManager(EventEmitter):
             exact = [v for v in candidates if target_mc_version in (v.game_versions or [])]
             return exact[0] if exact else False
 
-        for project_id, meta in self._tracked_modpack_state(root).items():
+        for project_id, meta in records.read_modpacks()["installed_projects"].items():
             if not isinstance(meta, dict):
                 continue
             version = best_version(str(project_id), "modpacks")
@@ -1699,7 +1656,7 @@ class ServerManager(EventEmitter):
                 entry["previous_mods"] = json.dumps([str(Path(str(f)).name) for f in (meta.get("mods") or [])])
                 plan["compatible"]["modpacks"].append(entry)
 
-        for project_id, meta in self._tracked_mod_state(root).items():
+        for project_id, meta in records.read_mods()["mods"].items():
             if not isinstance(meta, dict):
                 continue
             version = best_version(str(project_id), "mods")
@@ -1714,7 +1671,7 @@ class ServerManager(EventEmitter):
             else:
                 plan["compatible"]["mods"].append(self._version_entry(str(project_id), meta, version))
 
-        for project_id, meta in self._tracked_datapack_state(root).items():
+        for project_id, meta in records.read_datapacks()["datapacks"].items():
             if not isinstance(meta, dict):
                 continue
             version = best_version(str(project_id), "datapacks")
@@ -1745,21 +1702,21 @@ class ServerManager(EventEmitter):
                 return item
         return None
 
-    def _remove_filename_from_tracked_mods(self, root: Path, filename: str) -> None:
+    def _remove_filename_from_tracked_mods(self, records: ModState, filename: str) -> None:
         name = Path(str(filename or "")).name.casefold()
         if not name:
             return
 
-        mods = self._tracked_mod_state(root)
+        mods = records.read_mods()["mods"]
         kept_mods = {
             pid: meta
             for pid, meta in mods.items()
             if Path(str((meta or {}).get("filename", ""))).name.casefold() != name
         }
         if kept_mods != mods:
-            self._write_json_file(root / ".niksnaks-hosting-mod-installs.json", {"mods": kept_mods})
+            _must_be_saved(records.write_mods({"mods": kept_mods}))
 
-        packs = self._tracked_modpack_state(root)
+        packs = records.read_modpacks()["installed_projects"]
         changed = False
         for meta in packs.values():
             if not isinstance(meta, dict):
@@ -1770,7 +1727,7 @@ class ServerManager(EventEmitter):
                 meta["mods"] = new_mods
                 changed = True
         if changed:
-            self._write_json_file(root / ".niksnaks-hosting-modpacks.json", {"installed_projects": packs})
+            _must_be_saved(records.write_modpacks({"installed_projects": packs}))
 
     def apply_compatible_component_updates(
         self, server_id: str, target_mc_version: str, plan: dict | None = None, loader_type: str | None = None
@@ -1785,6 +1742,7 @@ class ServerManager(EventEmitter):
         dep_loader = normalize_loader(loader_type) if loader_type else info.loader_type
 
         root = info.server_dir
+        records = ModState(root)
         mods_dir = root / "mods"
         mods_dir.mkdir(parents=True, exist_ok=True)
         dp_dir = self._server_datapacks_dir(root)
@@ -1794,7 +1752,7 @@ class ServerManager(EventEmitter):
         applied = 0
         failed = 0
 
-        pack_state = self._tracked_modpack_state(root)
+        pack_state = records.read_modpacks()["installed_projects"]
         for entry in compatible.get("modpacks", []) or []:
             try:
                 project_id = str(entry.get("project_id", "")).strip()
@@ -1824,24 +1782,24 @@ class ServerManager(EventEmitter):
                     old = self._find_file_case_insensitive(mods_dir, removed)
                     if old:
                         old.unlink(missing_ok=True)
-                    self._remove_filename_from_tracked_mods(root, removed)
+                    self._remove_filename_from_tracked_mods(records, removed)
                 pack_state[project_id] = {
                     "version_id": version_id,
                     "version_number": str(entry.get("version_number", "")),
                     "title": str(entry.get("title", "")),
                     "mods": sorted(new_mods),
                 }
-                self._write_json_file(root / ".niksnaks-hosting-modpacks.json", {"installed_projects": pack_state})
+                _must_be_saved(records.write_modpacks({"installed_projects": pack_state}))
                 applied += 1
             except Exception:
                 failed += 1
 
         managed_mods = set()
-        for pack in self._tracked_modpack_state(root).values():
+        for pack in records.read_modpacks()["installed_projects"].values():
             if isinstance(pack, dict):
                 managed_mods.update(Path(str(m)).name.casefold() for m in (pack.get("mods") or []))
 
-        mod_state = self._tracked_mod_state(root)
+        mod_state = records.read_mods()["mods"]
         for entry in compatible.get("mods", []) or []:
             try:
                 project_id = str(entry.get("project_id", "")).strip()
@@ -1871,7 +1829,7 @@ class ServerManager(EventEmitter):
                 modrinth_client.download_to(download_url, mods_dir / filename)
                 old_filename = str(entry.get("current_filename", "")).strip()
                 old_dep_names, new_dep_names = self._replace_mod_dependency_parent(
-                    root,
+                    records,
                     old_filename,
                     filename,
                     [dep for dep in deps if Path(str(dep.filename)).name.casefold() not in managed_mods],
@@ -1880,7 +1838,7 @@ class ServerManager(EventEmitter):
                     old = self._find_file_case_insensitive(mods_dir, old_filename)
                     if old:
                         old.unlink(missing_ok=True)
-                    self._remove_filename_from_tracked_mods(root, old_filename)
+                    self._remove_filename_from_tracked_mods(records, old_filename)
                 self._remove_orphaned_dependency_files(root, old_dep_names - new_dep_names)
                 mod_state[project_id] = {
                     "title": str(entry.get("title", "")),
@@ -1888,12 +1846,12 @@ class ServerManager(EventEmitter):
                     "version_number": str(entry.get("version_number", "")),
                     "filename": filename,
                 }
-                self._write_json_file(root / ".niksnaks-hosting-mod-installs.json", {"mods": mod_state})
+                _must_be_saved(records.write_mods({"mods": mod_state}))
                 applied += 1
             except Exception:
                 failed += 1
 
-        dp_state = self._tracked_datapack_state(root)
+        dp_state = records.read_datapacks()["datapacks"]
         for entry in compatible.get("datapacks", []) or []:
             try:
                 project_id = str(entry.get("project_id", "")).strip()
@@ -1914,7 +1872,7 @@ class ServerManager(EventEmitter):
                     "version_number": str(entry.get("version_number", "")),
                     "filename": filename,
                 }
-                self._write_json_file(root / ".niksnaks-hosting-datapack-installs.json", {"datapacks": dp_state})
+                _must_be_saved(records.write_datapacks({"datapacks": dp_state}))
                 applied += 1
             except Exception:
                 failed += 1
@@ -1933,6 +1891,7 @@ class ServerManager(EventEmitter):
             return {"mods": [], "modpacks": [], "datapacks": []}
 
         root = info.server_dir
+        records = ModState(root)
         mods_dir = root / "mods"
         datapacks_dir = self._server_datapacks_dir(root)
         disabled_mods = root / "mods_incompatible"
@@ -1941,8 +1900,7 @@ class ServerManager(EventEmitter):
         incompatible = plan.get("incompatible") if isinstance(plan.get("incompatible"), dict) else {}
         record: dict[str, list[dict[str, str]]] = {"mods": [], "modpacks": [], "datapacks": []}
 
-        mod_state_path = root / ".niksnaks-hosting-mod-installs.json"
-        mods = self._tracked_mod_state(root)
+        mods = records.read_mods()["mods"]
         kept_mods = dict(mods)
         for entry in incompatible.get("mods", []) or []:
             project_id = str(entry.get("project_id", "")).strip()
@@ -1956,10 +1914,9 @@ class ServerManager(EventEmitter):
                 new_entry["filename"] = moved.name
                 record["mods"].append(new_entry)
         if kept_mods != mods:
-            self._write_json_file(mod_state_path, {"mods": kept_mods})
+            _must_be_saved(records.write_mods({"mods": kept_mods}))
 
-        pack_state_path = root / ".niksnaks-hosting-modpacks.json"
-        packs = self._tracked_modpack_state(root)
+        packs = records.read_modpacks()["installed_projects"]
         kept_packs = dict(packs)
         for entry in incompatible.get("modpacks", []) or []:
             project_id = str(entry.get("project_id", "")).strip()
@@ -1974,10 +1931,9 @@ class ServerManager(EventEmitter):
                 kept_packs.pop(project_id, None)
                 record["modpacks"].append(dict(entry))
         if kept_packs != packs:
-            self._write_json_file(pack_state_path, {"installed_projects": kept_packs})
+            _must_be_saved(records.write_modpacks({"installed_projects": kept_packs}))
 
-        dp_state_path = root / ".niksnaks-hosting-datapack-installs.json"
-        datapacks = self._tracked_datapack_state(root)
+        datapacks = records.read_datapacks()["datapacks"]
         kept_datapacks = dict(datapacks)
         for entry in incompatible.get("datapacks", []) or []:
             project_id = str(entry.get("project_id", "")).strip()
@@ -1991,24 +1947,19 @@ class ServerManager(EventEmitter):
                 new_entry["filename"] = moved.name
                 record["datapacks"].append(new_entry)
         if kept_datapacks != datapacks:
-            self._write_json_file(dp_state_path, {"datapacks": kept_datapacks})
+            _must_be_saved(records.write_datapacks({"datapacks": kept_datapacks}))
 
         if any(record.values()):
             previous = self.get_incompatible_components(server_id)
             merged = {key: [*previous.get(key, []), *record.get(key, [])] for key in ("mods", "modpacks", "datapacks")}
-            self._write_json_file(root / ".niksnaks-hosting-incompatible-components.json", merged)
+            _must_be_saved(records.write_incompatible(merged))
         return record
 
     def get_incompatible_components(self, server_id: str) -> dict[str, list[dict[str, str]]]:
         info = self._servers.get(server_id)
         if not info:
             return {"mods": [], "modpacks": [], "datapacks": []}
-        data = self._json_file(info.server_dir / ".niksnaks-hosting-incompatible-components.json")
-        out: dict[str, list[dict[str, str]]] = {}
-        for key in ("mods", "modpacks", "datapacks"):
-            values = data.get(key) if isinstance(data.get(key), list) else []
-            out[key] = [v for v in values if isinstance(v, dict)]
-        return out
+        return ModState(info.server_dir).read_incompatible()
 
     def delete_incompatible_component(
         self,
@@ -2036,16 +1987,15 @@ class ServerManager(EventEmitter):
             return False, _("Unknown disabled item type")
 
         root = info.server_dir
+        records = ModState(root)
         disabled_dir = root / ("datapacks_incompatible" if key == "datapacks" else "mods_incompatible")
-        data_path = root / ".niksnaks-hosting-incompatible-components.json"
         data = self.get_incompatible_components(server_id)
-        records = data.get(key, [])
         project_id = str(project_id or "").strip()
         filename = str(filename or "").strip()
 
         removed_records: list[dict[str, str]] = []
         kept: list[dict[str, str]] = []
-        for record in records:
+        for record in data[key]:
             rec_project = str(record.get("project_id") or "").strip()
             rec_filename = str(record.get("filename") or "").strip()
             project_matches = bool(project_id) and rec_project == project_id
@@ -2071,7 +2021,7 @@ class ServerManager(EventEmitter):
                     deleted_files += 1
 
         data[key] = kept
-        self._write_json_file(data_path, data)
+        _must_be_saved(records.write_incompatible(data))
         self.emit_on_main_thread("server-changed", server_id)
         if deleted_files:
             return True, _("Deleted {} disabled file(s).").format(deleted_files)

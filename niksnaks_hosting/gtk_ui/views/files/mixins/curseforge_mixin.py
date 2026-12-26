@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import json
 import threading
-from pathlib import Path
 from typing import Any
 
 import gi
@@ -13,77 +11,18 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, GLib, Gtk, Pango
 
+from niksnaks_hosting.shared.backend.mod_installer import ModState
 from niksnaks_hosting.shared.utils.constants import LOADER_NEOFORGE, get_loader_display_name, normalize_loader
 
 from ..utils import _format_compact_count, _format_size, _open_uri
-
-CURSEFORGE_STATE_FILE = ".niksnaks-hosting-curseforge.json"
 
 PAGE_SIZE = 20
 
 
 class CurseForgeMixin:
     # ------------------------------------------------------------ installed packs
-    # CurseForge ids are plain numbers and its files have no Modrinth counterpart, so
-    # these packs are tracked in their own file rather than in the Modrinth state that
-    # the version-compatibility checks read.
-
-    def _curseforge_state_path(self, root: Any = None) -> Path | None:
-        root = root or self._server_dir()
-        if not root:
-            return None
-        return root / CURSEFORGE_STATE_FILE
-
-    def _read_curseforge_state(self, root: Any = None) -> dict[str, Any]:
-        """The packs recorded for the server in *root*, or for the one on screen."""
-        path = self._curseforge_state_path(root)
-        if not path or not path.exists():
-            return {"installed_packs": {}}
-        try:
-            with open(path, encoding="utf-8") as f:
-                raw = json.load(f)
-            packs = raw.get("installed_packs") if isinstance(raw, dict) else None
-            return {"installed_packs": packs if isinstance(packs, dict) else {}}
-        except Exception:
-            return {"installed_packs": {}}
-
-    def _write_curseforge_state(self, state: dict[str, Any], root: Any = None) -> None:
-        path = self._curseforge_state_path(root)
-        if not path:
-            return
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(state, f, indent=2)
-        except OSError:
-            pass
-
     def _curseforge_entries(self) -> dict[str, dict[str, Any]]:
-        packs = self._read_curseforge_state().get("installed_packs", {})
-        out: dict[str, dict[str, Any]] = {}
-        for mod_id, value in packs.items():
-            key = str(mod_id).strip()
-            if not key or not isinstance(value, dict):
-                continue
-            raw_mods = value.get("mods")
-            mods = sorted(
-                {
-                    str(Path(str(m)).name).strip().lower()
-                    for m in (raw_mods if isinstance(raw_mods, list) else [])
-                    if str(m).strip().lower().endswith(".jar")
-                }
-            )
-            out[key] = {
-                "title": str(value.get("title", "")).strip(),
-                "file_id": str(value.get("file_id", "")).strip(),
-                "file_name": str(value.get("file_name", "")).strip(),
-                "mc_version": str(value.get("mc_version", "")).strip(),
-                "loader": str(value.get("loader", "")).strip(),
-                "loader_version": str(value.get("loader_version", "")).strip(),
-                "website_url": str(value.get("website_url", "")).strip(),
-                "mods": mods,
-            }
-        return out
+        return self._mod_state().read_curseforge_packs()
 
     def _is_curseforge_pack_installed(self, mod_id: str | int) -> bool:
         return str(mod_id).strip() in self._curseforge_entries()
@@ -96,9 +35,7 @@ class CurseForgeMixin:
         return names
 
     def _record_curseforge_install(self, root, hit, pack_file, result) -> None:
-        state = self._read_curseforge_state(root)
-        packs = state.setdefault("installed_packs", {})
-        packs[str(hit.mod_id)] = {
+        entry = {
             "title": hit.name,
             "file_id": str(pack_file.file_id),
             "file_name": pack_file.display_name or pack_file.file_name,
@@ -108,7 +45,7 @@ class CurseForgeMixin:
             "website_url": hit.website_url,
             "mods": sorted(result.managed_mod_files),
         }
-        self._write_curseforge_state(state, root)
+        ModState(root).record_curseforge_pack(hit.mod_id, entry)
 
     def _make_curseforge_pack_row(self, mod_id: str, entry: dict[str, Any]) -> Adw.ActionRow:
         title = entry.get("title") or mod_id
@@ -190,9 +127,7 @@ class CurseForgeMixin:
                 removed += 1
             self._remove_mod_from_mod_states(mod_name)
 
-        state = self._read_curseforge_state()
-        state.get("installed_packs", {}).pop(str(mod_id), None)
-        self._write_curseforge_state(state)
+        self._mod_state().forget_curseforge_pack(mod_id)
 
         self._rebuild_lists()
         # The pack's config and scripts stay behind; only its mods are ours to remove.

@@ -383,3 +383,16 @@ class ConnectTabTests(SwitchCase):
         self.assertEqual(self.endpoints(self.b), {"java_endpoint": "old.playit.gg:1"})
         self.assertTrue(self.view._has_other_server_with_tunnel_on_port(self.a.id, "java_endpoint", 25001))
         self.assertFalse(self.view._has_other_server_with_tunnel_on_port(self.b.id, "java_endpoint", 25002))
+
+
+class RemotePollTests(SwitchCase):
+    def test_the_poll_does_not_look_for_moved_aside_mods_on_a_host(self):
+        from niksnaks_hosting.gtk_ui.views.files.main_view import FilesView
+
+        view = FilesView()
+        view._server_manager = self.manager
+        view._server_info = RemoteServerInfo({"id": "r", "name": "r", "path": "/srv/r", "host_id": "h"})
+        # No fake host behind it: any read would raise.
+        with mock.patch.object(ModState, "read_incompatible", side_effect=AssertionError("asked the host")) as read:
+            self.assertEqual(view._build_disabled_snapshot(), ())
+        read.assert_not_called()

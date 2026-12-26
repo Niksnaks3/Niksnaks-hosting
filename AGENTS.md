@@ -21,7 +21,7 @@ empty folder first.
 |---|---|
 | The server list, `servers.json` | `ServerManager` in `shared/backend/server_manager.py` |
 | `server.properties`, `eula.txt` | `ConfigManager` |
-| Records of installed mods, modpacks and datapacks | `ModState` in `mod_installer.py`. `server_manager.py`, `playit_mixin.py` and `create_server.py` still write some of them directly. Do not add another place |
+| Records of installed mods, modpacks and datapacks | `ModState` in `mod_installer.py` |
 | Tunnel settings of one server | `playit_config.py` |
 | Which folders are worlds | `shared/utils/worlds.py` |
 | Web panel logins | `web/auth.py` |
