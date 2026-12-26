@@ -256,7 +256,6 @@ class WorldsMixin:
 
             ok, msg = self._server_manager.create_world_folder(
                 self._server_info.id,
-                "world",
                 seed=seed_row.get_text().strip(),
                 level_type=selected_type,
             )

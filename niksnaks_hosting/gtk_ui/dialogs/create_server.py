@@ -22,6 +22,7 @@ from niksnaks_hosting.gtk_ui.loader_version_row import (
     set_loader_versions,
     set_loader_versions_loading,
 )
+from niksnaks_hosting.shared.backend.backups import peek_backup_edition
 from niksnaks_hosting.shared.backend.bedrock_manager import BedrockVersionOption
 from niksnaks_hosting.shared.backend.download_manager import LoaderVersionOption
 from niksnaks_hosting.shared.backend.server_manager import ServerManager
@@ -1241,7 +1242,7 @@ class CreateServerDialog(Adw.Dialog):
     def _on_backup_selected(self, *_args):
         chosen = self._selected_backup()
         if chosen:
-            self._backup_edition = ServerManager.peek_backup_edition(chosen[0])
+            self._backup_edition = peek_backup_edition(chosen[0])
         self._apply_edition_visibility()
         self._apply_backup_host_rule()
         self._validate()

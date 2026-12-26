@@ -149,7 +149,7 @@ class StoppingServerTests(unittest.TestCase):
         attempts = {
             "world backup": lambda: self.manager.create_world_backup(self.info.id),
             "full backup": lambda: self.manager.create_full_backup(self.info.id),
-            "reset": lambda: self.manager.create_world_folder(self.info.id, "world"),
+            "reset": lambda: self.manager.create_world_folder(self.info.id),
             "import": lambda: self.manager.import_world_folder(self.info.id, elsewhere),
             "restore": lambda: self.manager.restore_world_backup(self.info.id, archive),
         }

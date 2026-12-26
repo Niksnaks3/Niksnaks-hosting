@@ -75,7 +75,7 @@ class RemoteWorldCase(unittest.TestCase):
 
 class RemoteResetTests(RemoteWorldCase):
     def test_reset_deletes_the_world_on_the_host(self):
-        ok, msg = self.manager.create_world_folder(self.info.id, "world")
+        ok, msg = self.manager.create_world_folder(self.info.id)
         self.assertTrue(ok, msg)
         self.assertTrue((self.root / "world").is_dir())
         self.assertFalse((self.root / "world" / "level.dat").exists())

@@ -12,10 +12,7 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, GLib, Gtk
 
 from niksnaks_hosting.gtk_ui.dialogs.progress_dialog import ProgressDialog
-from niksnaks_hosting.shared.backend.server_manager import (
-    FULL_BACKUP_PREFIXES,
-    ServerManager,
-)
+from niksnaks_hosting.shared.backend.backups import backup_game_version, is_full_backup
 from niksnaks_hosting.shared.utils.game_versions import is_version_older
 from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR, migrate_server_dir
 
@@ -131,8 +128,8 @@ class BackupsMixin:
         row = Adw.ActionRow(title=zp.name)
 
         version_str = ""
-        if zp.name.startswith(FULL_BACKUP_PREFIXES):
-            version = ServerManager.backup_game_version(zp)
+        if is_full_backup(zp):
+            version = backup_game_version(zp)
             if version:
                 version_str = _(" Version {} ·").format(version)
 
@@ -242,14 +239,14 @@ class BackupsMixin:
         dialog = Adw.AlertDialog()
         dialog.set_heading(_("Restore backup?"))
 
-        is_full = zp.name.startswith(FULL_BACKUP_PREFIXES)
+        is_full = is_full_backup(zp)
         body_text = _("Restore “{}”?\n\n").format(zp.name)
         if is_full:
             body_text += _(
                 "WARNING: This is a full backup. Restoring it will"
                 " completely replace ALL server configuration, mods, and world files."
             )
-            backup_version = ServerManager.backup_game_version(zp)
+            backup_version = backup_game_version(zp)
             current_version = self._server_info.mc_version if self._server_info else ""
             if backup_version and current_version and is_version_older(backup_version, current_version):
                 body_text += _(

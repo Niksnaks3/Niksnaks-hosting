@@ -1,11 +1,7 @@
-import contextlib
 import json
-import os
 import re
 import shutil
-import sys
 import threading
-import time
 import uuid
 import zipfile
 from collections.abc import Callable
@@ -13,13 +9,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from niksnaks_hosting.shared.backend import component_updates
+from niksnaks_hosting.shared.backend import backups, component_updates, world_files
 from niksnaks_hosting.shared.backend.bedrock_manager import (
     BEDROCK_PRESERVED_FILES,
     BedrockManager,
     BedrockVersionOption,
 )
-from niksnaks_hosting.shared.backend.config_manager import ConfigManager, configured_level_name
+from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 from niksnaks_hosting.shared.backend.download_manager import DownloadManager
 from niksnaks_hosting.shared.backend.java_manager import JavaManager
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config
@@ -29,17 +25,14 @@ from niksnaks_hosting.shared.backend.server_process import ServerProcess, runnin
 from niksnaks_hosting.shared.backend.stats import ServerStats
 from niksnaks_hosting.shared.core.events import EventEmitter
 from niksnaks_hosting.shared.utils.constants import (
-    BEDROCK_BINARY_NAMES,
     BEDROCK_DEFAULT_PORT,
     BEDROCK_SERVER_BINARY,
-    BEDROCK_WORLDS_DIR,
     CONFIG_FILE,
     DEFAULT_RAM_MB,
     DEFAULT_SERVER_PORT,
     EDITION_BEDROCK,
     EDITION_JAVA,
     LOADER_FABRIC,
-    LOADER_FORGE,
     LOADER_NEOFORGE,
     MAX_SERVER_PORT,
     MIN_SERVER_PORT,
@@ -60,10 +53,8 @@ from niksnaks_hosting.shared.utils.deletion import (
     delete_registered,
     extended_path,
     register_pending_deletion,
-    robust_rmtree,
     unregister_pending_deletion,
 )
-from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR, LEGACY_BACKUPS_DIR
 from niksnaks_hosting.shared.utils.storage import (
     free_bytes,
     human_size,
@@ -71,172 +62,17 @@ from niksnaks_hosting.shared.utils.storage import (
     replace_file,
     scratch_dir,
 )
-from niksnaks_hosting.shared.utils.worlds import pick_world_dir
 
 # Where servers go on a remote host: under the login user's home, so no privileges
 # beyond the account itself are ever needed.
 REMOTE_SERVERS_DIR = "niksnaks-hosting/servers"
 
-BACKUP_DIR_NAMES = (BACKUPS_DIR, LEGACY_BACKUPS_DIR)
-WORLD_BACKUP_PREFIXES = ("niksnaks-hosting-backup-", "hosty-backup-")
-AUTO_BACKUP_PREFIXES = ("niksnaks-hosting-auto-backup-", "hosty-auto-backup-")
-FULL_BACKUP_PREFIXES = ("niksnaks-hosting-full-backup-", "hosty-full-backup-")
-FULL_BACKUP_NAME_RE = r"^(?:niksnaks-hosting|hosty)-full-backup-(.+)-\d{8}-\d{6}(?:-\d+)?\.zip$"
-BACKUP_KINDS = (WORLD_BACKUP_PREFIXES, AUTO_BACKUP_PREFIXES, FULL_BACKUP_PREFIXES)
-BACKUP_MAX_AGE_DAYS = 30
-# Kept whatever their age: after a month without backups, the age rule alone would
-# leave only the newest one, and nothing to go back to if that one is bad.
-BACKUPS_KEPT_PER_KIND = 3
-
 UPDATE_WORK_PREFIX = ".niksnaks-hosting-update-"
 LOADER_SCRIPT_FILES = ("run.bat", "run.sh", "user_jvm_args.txt")
-
-# Bedrock ships worlds as .mcworld; our own exports and backups are plain .zip.
-WORLD_ARCHIVE_SUFFIXES = (".mcworld", ".zip")
-
-HOST_UNPACK_PREFIX = ".niksnaks-hosting-unpack-"
-HOST_IMPORT_PREFIX = ".niksnaks-hosting-import-"
-HOST_STAGING_PREFIXES = (HOST_UNPACK_PREFIX, HOST_IMPORT_PREFIX)
-# A whole server's backup can take a slow host well past the usual ten minutes to unpack.
-HOST_UNPACK_TIMEOUT = 3600.0
 
 # What stop_all allows a server when there is no longer a main loop to wait on. The
 # unhurried path is shutdown_all_gracefully, which uses the process default instead.
 EMERGENCY_STOP_SECONDS = 10.0
-
-def _restore_exec_bits(archive: zipfile.ZipFile, destination: Path) -> None:
-    """Re-apply execute permissions, which zipfile.extractall drops.
-
-    A Bedrock server restored from a backup is unlaunchable without this.
-    """
-    if sys.platform == "win32":
-        return
-    for entry in archive.infolist():
-        if entry.is_dir() or not (entry.external_attr >> 16) & 0o111:
-            continue
-        target = destination / entry.filename
-        try:
-            target.chmod(target.stat().st_mode | 0o111)
-        except OSError:
-            continue
-
-def _safe_extract_zip(
-    archive: Path,
-    destination: Path,
-    on_progress: Callable[[int, int, str], None] | None = None,
-) -> None:
-    """Extract *archive* into *destination*, refusing entries that escape it.
-
-    With *on_progress* the members come out one at a time so the caller can report
-    (done, total, name); extractall is faster but says nothing while it works, and a
-    world of a few gigabytes takes long enough that silence reads as a hang.
-    """
-    destination.mkdir(parents=True, exist_ok=True)
-    root = destination.resolve()
-    with zipfile.ZipFile(archive, "r") as zf:
-        entries = zf.infolist()
-        for entry in entries:
-            if not (root / entry.filename).resolve().is_relative_to(root):
-                raise ValueError(_("Archive contains invalid paths."))
-
-        if on_progress is None:
-            zf.extractall(root)
-        else:
-            total = len(entries)
-            for done, entry in enumerate(entries, start=1):
-                zf.extract(entry, root)
-                on_progress(done, total, entry.filename)
-
-        _restore_exec_bits(zf, root)
-
-def _copy_tree_with_progress(
-    source: Path,
-    destination: Path,
-    on_file: Callable[[str], None] | None = None,
-) -> None:
-    """Copy a file or a whole directory, announcing each file as it lands.
-
-    shutil.copytree does the same job without the per-file callback, which is what
-    makes a restore look frozen for the minute or two it runs. Descending a level at a
-    time keeps every destination built from its own parent, because a staging path that
-    mixes separators is not something relative_to can be trusted to take apart.
-    """
-    if not source.is_dir():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
-        if on_file:
-            on_file(source.name)
-        return
-
-    destination.mkdir(parents=True, exist_ok=True)
-    for item in source.iterdir():
-        _copy_tree_with_progress(item, destination / item.name, on_file=on_file)
-
-def _count_files(root: Path) -> int:
-    """Files under *root*, for turning a copy loop into a fraction."""
-    return sum(len(files) for _parent, _subdirs, files in os.walk(root))
-
-
-def _remove_world_folders(info: "ServerInfo", *folders: Path) -> None:
-    """Delete the world folders that a reset, an import or a restore replaces.
-
-    Only the folders named here are touched. Raises OSError if one cannot be removed
-    completely, because the new world is copied in on top and the rest of the old one
-    would be mixed into it.
-    """
-    for folder in folders:
-        if not (folder.exists() or folder.is_symlink()):
-            continue
-        if info.is_remote:
-            info.host.ops.remove_tree(info.host, str(folder))
-            gone = not folder.exists()
-        else:
-            gone = robust_rmtree(folder)
-        if not gone:
-            raise OSError(_("Could not delete {}. Close any program that is using it and try again.").format(folder))
-
-
-def _remove_on_host_quietly(host, path) -> None:
-    """Clean up after an import or restore. A failure here must not hide how that went."""
-    with contextlib.suppress(Exception):
-        host.ops.remove_tree(host, str(path))
-
-
-def _sweep_host_leftovers(info: "ServerInfo") -> None:
-    """Delete what an earlier import or restore left in the server folder when it was cut off."""
-    host = info.host
-    for item in info.server_dir.iterdir():
-        if item.name.startswith(HOST_STAGING_PREFIXES):
-            host.ops.remove_tree(host, str(item))
-
-
-def _unpack_on_host(info: "ServerInfo", archive):
-    """Unpack a zip that is on the server's host into a new folder inside the server."""
-    host = info.host
-    staging = info.server_dir / f"{HOST_UNPACK_PREFIX}{uuid.uuid4().hex}"
-    staging.mkdir(parents=True)
-    try:
-        result = host.ops.extract_archive(host, str(archive), str(staging), timeout=HOST_UNPACK_TIMEOUT)
-        if not result.ok:
-            raise OSError(
-                _("Could not unpack {} on {}: {}").format(
-                    archive.name, host.name, result.output or _("exit status {}").format(result.exit_status)
-                )
-            )
-    except BaseException:
-        _remove_on_host_quietly(host, staging)
-        raise
-    return staging
-
-
-def _paths_overlap(a: Path, b: Path) -> bool:
-    """Whether one of two folders on this computer is, or is inside, the other."""
-    if not (isinstance(a, Path) and isinstance(b, Path)):
-        # A folder on a host and one chosen here cannot be the same folder.
-        return False
-    a, b = a.resolve(), b.resolve()
-    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
-
 
 class RuntimeSwapError(Exception):
     """A new server runtime could not be moved into place. undone says whether the old one is back."""
@@ -333,23 +169,6 @@ def valid_daily_time(value: str) -> str:
         return ""
     return f"{hour:02d}:{minute:02d}"
 
-
-@dataclass(frozen=True)
-class FullBackupOption:
-    """A full backup on disk that a new server can be built from."""
-
-    path: Path
-    server_id: str
-    server_name: str
-    edition: str
-    mc_version: str
-    created_at: datetime
-
-    @property
-    def label(self) -> str:
-        stamp = self.created_at.strftime("%Y-%m-%d %H:%M")
-        version = self.mc_version or _("unknown version")
-        return f"{self.server_name} · {version} · {stamp}"
 
 class ServerInfo:
     def __init__(self, data: dict):
@@ -533,7 +352,6 @@ class ServerManager(EventEmitter):
         # with a console reader running against a process nothing points at any more.
         self._process_lock = threading.RLock()
         self._save_lock = threading.RLock()
-        self._backup_name_lock = threading.Lock()
         self._start_lock = threading.Lock()
         self._closing = False
         self.java_manager = JavaManager()
@@ -1480,12 +1298,6 @@ class ServerManager(EventEmitter):
             self.emit_on_main_thread("server-changed", server_id)
         return ok, message
 
-    @staticmethod
-    def backup_game_version(zip_path: Path) -> str:
-        name = Path(zip_path).name
-        match = re.match(FULL_BACKUP_NAME_RE, name)
-        return match.group(1) if match else ""
-
     def restore_server(self, server_data: dict) -> bool:
         try:
             info = ServerInfo(server_data)
@@ -2252,413 +2064,59 @@ class ServerManager(EventEmitter):
 
         report(1.0, _("Closing"), "")
 
-    def _is_importable_world_dir(self, item: Path) -> bool:
-        if not item.is_dir():
-            return False
-        if not (item / "level.dat").is_file():
-            return False
-
-        markers = (
-            "db",  # Bedrock keeps every dimension in one LevelDB
-            "region",
-            "data",
-            "playerdata",
-            "poi",
-            "entities",
-            "stats",
-            "advancements",
-            "dimensions",
-            "DIM-1",
-            "DIM1",
-            "session.lock",
-            "uid.dat",
-        )
-        return any((item / marker).exists() for marker in markers)
-
-    def _iter_world_dirs(self, server_root: Path) -> list[Path]:
-        if not server_root.is_dir():
-            return []
-
-        level_name = configured_level_name(server_root)
-
-        # Bedrock keeps its worlds one level down, in worlds/<level-name>/.
-        bedrock_root = server_root / BEDROCK_WORLDS_DIR
-        if bedrock_root.is_dir():
-            found = pick_world_dir(bedrock_root, level_name)
-            if found:
-                return found
-
-        # The world the server actually loads, not whatever sorts first: with a level-name
-        # other than "world", that used to be a stale copy, or a modpack folder.
-        return pick_world_dir(server_root, level_name)
-
-    def create_world_folder(self, server_id: str, name: str, seed: str = "", level_type: str = "") -> tuple[bool, str]:
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-
+    def _why_files_are_busy(self, server_id: str) -> str:
+        """Why the files of a server cannot be changed right now, or "" when they can."""
+        if not self.get_server(server_id):
+            return _("Server not found")
         process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
+        return _("Server is running") if process and process.is_active else ""
 
-        root = info.server_dir
-        bedrock = is_bedrock(info.edition)
-        level_name = configured_level_name(root)
-        # Bedrock regenerates worlds/<level-name>/ on next boot and keeps its own name.
-        container = root / BEDROCK_WORLDS_DIR if bedrock else root
-        world_dir = container / (level_name or "Bedrock level") if bedrock else root / "world"
-
-        try:
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, container / level_name, world_dir)
-
-            world_dir.mkdir(parents=True, exist_ok=True)
-            cfg = ConfigManager(root)
-            cfg.load()
-            if not bedrock:
-                cfg.set_value("level-name", "world")
-            cfg.set_value("level-seed", seed.strip())
-            if level_type and not bedrock:
-                cfg.set_value("level-type", level_type)
-            cfg.save()
-        except Exception as e:
-            return False, str(e)
-
-        self.emit_on_main_thread("server-changed", server_id)
-        return True, world_dir.name
-
-    def _find_world_root(self, extracted: Path) -> Path | None:
-        """Locate the world inside an extracted archive.
-
-        A .mcworld puts level.dat straight at the archive root, while our own world
-        zips nest it one level down under the world folder's name.
-        """
-        if self._is_importable_world_dir(extracted):
-            return extracted
-
-        try:
-            children = sorted((p for p in extracted.iterdir() if p.is_dir()), key=lambda p: p.name.lower())
-        except OSError:
-            return None
-
-        return next((child for child in children if self._is_importable_world_dir(child)), None)
+    def create_world_folder(self, server_id: str, seed: str = "", level_type: str = "") -> tuple[bool, str]:
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        return self._announce(server_id, world_files.reset_world(self._servers[server_id], seed, level_type))
 
     def import_world_folder(self, server_id: str, source: str | Path) -> tuple[bool, str]:
         """Import a world from a folder or from a .mcworld/.zip archive."""
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        return self._announce(server_id, world_files.import_world(self._servers[server_id], source))
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        src = Path(source).expanduser()
-
-        if src.is_file():
-            if src.suffix.lower() not in WORLD_ARCHIVE_SUFFIXES:
-                return False, _("Select a .mcworld or .zip world archive")
-            with scratch_dir("niksnaks-hosting-world-") as td:
-                staged = td / "extracted"
-                try:
-                    _safe_extract_zip(src, staged)
-                except (OSError, ValueError, zipfile.BadZipFile) as e:
-                    return False, str(e)
-
-                world = self._find_world_root(staged)
-                if not world:
-                    return False, _("Archive does not contain a Minecraft world")
-                return self._replace_server_world(info, world)
-
-        if not src.is_dir():
-            return False, _("Selected world folder does not exist")
-        if not self._is_importable_world_dir(src):
-            return False, _("Selected folder does not look like a Minecraft world")
-
-        return self._replace_server_world(info, src)
-
-    def _replace_server_world(self, info: ServerInfo, src: Path) -> tuple[bool, str]:
-        root = info.server_dir
-        bedrock = is_bedrock(info.edition)
-        level_name = configured_level_name(root)
-        container = root / BEDROCK_WORLDS_DIR if bedrock else root
-        dst = container / (level_name or "Bedrock level") if bedrock else root / "world"
-        replaced = (container / level_name, dst)
-        # The folders deleted to make room could hold the very world being imported: the
-        # server's own world, picked in the file chooser. Deleting first would lose both.
-        if any(_paths_overlap(src, folder) for folder in replaced):
-            return False, _("This is the server's own world folder. Choose a copy stored somewhere else.")
-        if info.is_remote:
-            return self._replace_world_on_host(info, src, container, dst, replaced)
-        try:
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, *replaced)
-        except OSError as e:
-            # Nothing has been copied yet, so there is nothing to clean up either.
-            return False, str(e)
-
-        try:
-            shutil.copytree(src, dst)
-            self._point_config_at_world(root, bedrock, src)
-        except Exception as e:
-            if dst.exists():
-                robust_rmtree(dst)
-            return False, str(e)
-
-        self.emit_on_main_thread("server-changed", info.id)
-        return True, dst.name
-
-    def _replace_world_on_host(self, info: ServerInfo, src: Path, container, dst, replaced) -> tuple[bool, str]:
-        """The same for a server on a host: upload one zip, unpack it there, then swap the folders."""
-        host = info.host
-        staging = None
-        uploaded = info.server_dir / f"{HOST_IMPORT_PREFIX}{uuid.uuid4().hex}.zip"
-        try:
-            _sweep_host_leftovers(info)
-            try:
-                with scratch_dir("niksnaks-hosting-world-") as td:
-                    archive = td / "world.zip"
-                    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-                        for item in src.rglob("*"):
-                            if item.is_file():
-                                zf.write(item, arcname="world/" + item.relative_to(src).as_posix())
-                    host.upload(archive, uploaded)
-                staging = _unpack_on_host(info, uploaded)
-            finally:
-                with contextlib.suppress(Exception):
-                    uploaded.unlink(missing_ok=True)
-
-            container.mkdir(parents=True, exist_ok=True)
-            _remove_world_folders(info, *replaced)
-            (staging / "world").rename(dst)
-            self._point_config_at_world(info.server_dir, is_bedrock(info.edition), src)
-        except Exception as e:
-            return False, str(e)
-        finally:
-            if staging is not None:
-                _remove_on_host_quietly(host, staging)
-
-        self.emit_on_main_thread("server-changed", info.id)
-        return True, dst.name
-
-    @staticmethod
-    def _point_config_at_world(root, bedrock: bool, src: Path) -> None:
-        # Bedrock worlds carry their settings inside the level, not in server.properties,
-        # and their level.dat is not the Java NBT format this reader understands.
-        if bedrock:
-            return
-        from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
-
-        seed, wtype = get_world_info(src)
-        cfg = ConfigManager(root)
-        cfg.load()
-        cfg.set_value("level-name", "world")
-        cfg.set_value("level-seed", seed or "")
-        if wtype:
-            cfg.set_value("level-type", wtype)
-        cfg.save()
+    def _announce(self, server_id: str, result: tuple[bool, str]) -> tuple[bool, str]:
+        """Tell the rest of the app that a server changed, if it did."""
+        if result[0]:
+            self.emit_on_main_thread("server-changed", server_id)
+        return result
 
     def export_world_zip(self, server_id: str, world: str | Path, destination: str | Path) -> tuple[bool, str]:
         info = self.get_server(server_id)
         if not info:
             return False, _("Server not found")
-
-        world_path = Path(world)
-        if not world_path.is_absolute():
-            world_path = info.server_dir / world_path
-        if not world_path.is_dir():
-            return False, _("World folder does not exist")
-
-        try:
-            world_path.resolve().relative_to(info.server_dir.resolve())
-        except ValueError:
-            return False, _("World folder is outside this server")
-
-        dest = Path(destination).expanduser()
-        if dest.suffix.lower() not in WORLD_ARCHIVE_SUFFIXES:
-            dest = dest.with_name(dest.name + ".zip")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-
-        # Minecraft only recognises a .mcworld whose contents sit at the archive
-        # root; our own .zip exports keep the wrapping world folder.
-        flat = dest.suffix.lower() == ".mcworld"
-
-        try:
-            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
-                for item in world_path.rglob("*"):
-                    if not item.is_file():
-                        continue
-                    relative = item.relative_to(world_path)
-                    arc = relative if flat else Path(world_path.name) / relative
-                    zf.write(item, arcname=str(arc).replace("\\", "/"))
-        except Exception as e:
-            return False, str(e)
-
-        return True, str(dest)
+        return world_files.export_world(info, world, destination)
 
     def create_world_backup(self, server_id: str, auto: bool = False, progress_callback=None) -> tuple[bool, str]:
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-        if info.is_remote:
-            return False, _("Backups are only made of servers on this computer.")
-
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
-            return False, _("Server directory does not exist")
-
-        worlds = self._iter_world_dirs(root)
-        if not worlds:
-            return False, _("No world folder found")
-
-        prefix = AUTO_BACKUP_PREFIXES[0] if auto else WORLD_BACKUP_PREFIXES[0]
-        name = f"{prefix}{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-        def on_file(done: int, total: int) -> None:
-            if progress_callback:
-                progress_callback(done / total, _("Backing up world... {}/{}").format(done, total))
-
-        try:
-            # Listing first costs a second walk but is what turns the zip loop into a
-            # fraction; without it a backup taken while the app is quitting looks hung.
-            files = [item for item in worlds[0].rglob("*") if item.is_file()]
-            backup_path = self._write_backup(root / BACKUPS_DIR, name, root, files, on_file)
-        except Exception as e:
-            return False, str(e)
-
-        self._cleanup_old_backups(server_id)
-        return True, backup_path.name
+        return self._back_up(server_id, lambda info: backups.back_up_world(info, auto, progress_callback))
 
     def create_full_backup(self, server_id: str) -> tuple[bool, str]:
+        return self._back_up(server_id, backups.back_up_everything)
+
+    def _back_up(self, server_id: str, make: Callable[[ServerInfo], tuple[bool, str]]) -> tuple[bool, str]:
         info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
-        if info.is_remote:
+        if info and info.is_remote:
             return False, _("Backups are only made of servers on this computer.")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
+        ok, message = make(info)
+        if ok and self.preferences.auto_delete_old_backups:
+            backups.delete_old_backups(info)
+        return ok, message
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
-            return False, _("Server directory does not exist")
-
-        backups_dir = root / BACKUPS_DIR
-        version = info.mc_version if info.mc_version else "unknown"
-        name = f"{FULL_BACKUP_PREFIXES[0]}{version}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-
-        try:
-            files = [item for item in root.rglob("*") if item.is_file() and not item.is_relative_to(backups_dir)]
-            backup_path = self._write_backup(backups_dir, name, root, files)
-        except Exception as e:
-            return False, str(e)
-
-        self._cleanup_old_backups(server_id)
-        return True, backup_path.name
-
-    def _write_backup(self, backups_dir: Path, name: str, root: Path, files: list[Path], on_file=None) -> Path:
-        """Zip *files* into backups_dir as <name>.zip, a name that only appears once the zip is complete."""
-        backups_dir.mkdir(parents=True, exist_ok=True)
-        part = backups_dir / f".{name}-{uuid.uuid4().hex}.part"
-        # Journaled so that one cut off by a quit is deleted at the next launch.
-        register_pending_deletion(part)
-        try:
-            with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
-                for done, item in enumerate(files, start=1):
-                    zf.write(item, arcname=item.relative_to(root).as_posix())
-                    if on_file:
-                        on_file(done, len(files))
-            with self._backup_name_lock:
-                target = backups_dir / f"{name}.zip"
-                copy = 1
-                while target.exists():
-                    copy += 1
-                    target = backups_dir / f"{name}-{copy}.zip"
-                part.rename(target)
-        except BaseException:
-            delete_registered(part)
-            raise
-        unregister_pending_deletion(part)
-        return target
-
-    def list_full_backups(self) -> list[FullBackupOption]:
+    def list_full_backups(self) -> list[backups.FullBackupOption]:
         """Every full backup across all servers, newest first."""
-        options: list[FullBackupOption] = []
-
-        for info in self._servers.values():
-            # Only this computer's. A backup on another machine cannot be unpacked into a
-            # new server anyway -- create_server_from_backup reads the archive with
-            # zipfile, off this disk -- and looking for one is an SSH round trip per
-            # server, from a dialog's constructor, that raises when the machine is asleep.
-            if info.is_remote:
-                continue
-            for dir_name in BACKUP_DIR_NAMES:
-                backups_dir = info.server_dir / dir_name
-                if not backups_dir.is_dir():
-                    continue
-                try:
-                    entries = list(backups_dir.iterdir())
-                except OSError:
-                    continue
-
-                for path in entries:
-                    if path.suffix.lower() != ".zip" or not path.name.startswith(FULL_BACKUP_PREFIXES):
-                        continue
-                    if not path.is_file():
-                        continue
-                    try:
-                        created = datetime.fromtimestamp(path.stat().st_mtime)
-                    except OSError:
-                        continue
-                    options.append(
-                        FullBackupOption(
-                            path=path,
-                            server_id=info.id,
-                            server_name=info.name,
-                            edition=info.edition,
-                            mc_version=self.backup_game_version(path) or info.mc_version,
-                            created_at=created,
-                        )
-                    )
-
-        return sorted(options, key=lambda option: option.created_at, reverse=True)
-
-    @staticmethod
-    def peek_backup_edition(archive: Path) -> str:
-        """Read a backup's archive index to see which edition it holds, without extracting."""
-        try:
-            with zipfile.ZipFile(archive, "r") as zf:
-                names = zf.namelist()
-        except (OSError, zipfile.BadZipFile):
-            return EDITION_JAVA
-
-        roots = {name.split("/", 1)[0] for name in names}
-        return EDITION_BEDROCK if roots.intersection(BEDROCK_BINARY_NAMES) else EDITION_JAVA
-
-    @staticmethod
-    def _detect_backup_layout(staged: Path, source: ServerInfo | None) -> tuple[str, str]:
-        """Work out (edition, loader) from the files a backup actually contains.
-
-        The archive is the only reliable witness for a backup browsed off disk; a
-        backup taken from a known server just confirms what that server already says.
-        """
-        from niksnaks_hosting.shared.backend.loader_launch import is_loader_installed
-
-        if any((staged / name).is_file() for name in BEDROCK_BINARY_NAMES):
-            return EDITION_BEDROCK, LOADER_FABRIC
-        if source and is_bedrock(source.edition):
-            return EDITION_BEDROCK, LOADER_FABRIC
-
-        for loader in (LOADER_NEOFORGE, LOADER_FORGE, LOADER_FABRIC):
-            if is_loader_installed(staged, loader):
-                return EDITION_JAVA, loader
-
-        return EDITION_JAVA, source.loader_type if source else LOADER_FABRIC
+        return backups.list_full_backups(self.servers)
 
     def create_server_from_backup(
         self,
@@ -2696,7 +2154,7 @@ class ServerManager(EventEmitter):
             staged = td / "server"
             report(0.05, _("Reading backup..."))
             try:
-                _safe_extract_zip(src, staged)
+                world_files.safe_extract_zip(src, staged)
             except (OSError, ValueError, zipfile.BadZipFile) as e:
                 return False, str(e), None
 
@@ -2704,8 +2162,8 @@ class ServerManager(EventEmitter):
                 return False, _("Backup archive is empty"), None
 
             report(0.45, _("Detecting server type..."))
-            edition, loader_type = self._detect_backup_layout(staged, source)
-            mc_version = self.backup_game_version(src) or (source.mc_version if source else "")
+            edition, loader_type = backups.detect_backup_layout(staged, source)
+            mc_version = backups.backup_game_version(src) or (source.mc_version if source else "")
 
             info = self.add_server(
                 name=name,
@@ -2722,7 +2180,7 @@ class ServerManager(EventEmitter):
                 for item in staged.iterdir():
                     # The new server starts its own backup history rather than
                     # inheriting the source server's archives.
-                    if item.name in BACKUP_DIR_NAMES:
+                    if item.name in backups.BACKUP_DIR_NAMES:
                         continue
                     destination = info.server_dir / item.name
                     if item.is_dir():
@@ -2763,162 +2221,27 @@ class ServerManager(EventEmitter):
         self.emit_on_main_thread("server-changed", info.id)
         return True, info.id, info
 
-    def _cleanup_old_backups(self, server_id: str) -> None:
-        """Delete this app's backups older than BACKUP_MAX_AGE_DAYS, except the newest few of each kind."""
-        if not self.preferences.auto_delete_old_backups:
-            return
-        info = self.get_server(server_id)
-        if not info:
-            return
-        backups_dir = info.server_dir / BACKUPS_DIR
-        if not backups_dir.is_dir():
-            return
-        dated = []
-        for path in backups_dir.glob("*.zip"):
-            try:
-                dated.append((path.stat().st_mtime, path))
-            except OSError:
-                continue
-        dated.sort(reverse=True)
-        cutoff = time.time() - BACKUP_MAX_AGE_DAYS * 86400
-        for prefixes in BACKUP_KINDS:
-            of_kind = [(mtime, path) for mtime, path in dated if path.name.startswith(prefixes)]
-            for mtime, path in of_kind[BACKUPS_KEPT_PER_KIND:]:
-                if mtime < cutoff:
-                    with contextlib.suppress(OSError):
-                        path.unlink()
-
-    def _restore_on_host(self, info: ServerInfo, zip_path, is_full: bool, report) -> None:
-        """restore_world_backup for a server on a host, where the backup zip already is."""
-        host = info.host
-        root = info.server_dir
-        _sweep_host_leftovers(info)
-        report(0.05, _("Unpacking backup on {}...").format(host.name))
-        staging = _unpack_on_host(info, zip_path)
-        try:
-            if is_full:
-                report(0.5, _("Clearing old server files..."))
-                kept = (*BACKUP_DIR_NAMES, staging.name)
-                _remove_world_folders(info, *(item for item in root.iterdir() if item.name not in kept))
-                report(0.8, _("Restoring files..."))
-                for item in staging.iterdir():
-                    if item.name not in BACKUP_DIR_NAMES:
-                        item.rename(root / item.name)
-                return
-
-            extracted = self._iter_world_dirs(staging)
-            if not extracted:
-                raise OSError(_("This backup does not contain any world data."))
-            container = root / BEDROCK_WORLDS_DIR if is_bedrock(info.edition) else root
-            container.mkdir(parents=True, exist_ok=True)
-            dst = container / configured_level_name(root)
-            report(0.5, _("Clearing the old world..."))
-            _remove_world_folders(info, dst)
-            report(0.8, _("Restoring world..."))
-            extracted[0].rename(dst)
-        finally:
-            _remove_on_host_quietly(host, staging)
-
     def restore_world_backup(self, server_id: str, zip_path: Path, progress_callback=None) -> tuple[bool, str]:
-        """Put a backup back on disk, reporting (fraction, message) as it goes.
-
-        The work splits into reading the archive out to a staging folder and copying that
-        into the server, and both halves are slow enough to be worth showing separately.
-        """
+        """Put a backup back on disk, reporting (fraction, message) as it goes."""
 
         def report(fraction: float, message: str) -> None:
             if progress_callback:
                 progress_callback(max(0.0, min(1.0, fraction)), message)
 
-        info = self.get_server(server_id)
-        if not info:
-            return False, _("Server not found")
+        busy = self._why_files_are_busy(server_id)
+        if busy:
+            return False, busy
 
-        process = self._processes.get(server_id)
-        if process and process.is_active:
-            return False, _("Server is running")
-
-        root = info.server_dir
-        if not root.exists():
+        info = self._servers[server_id]
+        if not info.server_dir.exists():
             return False, _("Server directory does not exist")
 
         if not zip_path.exists():
             return False, _("Backup file not found")
 
-        is_full = zip_path.name.startswith(FULL_BACKUP_PREFIXES)
-
-        if info.is_remote:
-            try:
-                self._restore_on_host(info, zip_path, is_full, report)
-            except Exception as e:
-                return False, str(e)
-            report(1.0, _("Restored."))
-            return True, _("Restored.")
-
         try:
-            with scratch_dir("niksnaks-hosting-restore-") as td:
-                tmp_root = td.resolve()
-
-                report(0.01, _("Reading backup..."))
-                _safe_extract_zip(
-                    zip_path,
-                    tmp_root,
-                    on_progress=lambda done, total, name: report(
-                        0.02 + 0.48 * (done / total if total else 1.0),
-                        _("Reading backup... {}/{}").format(done, total),
-                    ),
-                )
-
-                # Copying is the other half of the work, so it needs its own file count
-                # to divide by. The tree was just written, so this walk is cheap.
-                copy_total = 0
-                copied = 0
-
-                def on_copied(_name: str) -> None:
-                    nonlocal copied
-                    copied += 1
-                    report(
-                        0.55 + 0.42 * (copied / copy_total if copy_total else 1.0),
-                        _("Restoring files... {}/{}").format(copied, copy_total),
-                    )
-
-                if is_full:
-                    report(0.51, _("Clearing old server files..."))
-                    for item in root.iterdir():
-                        if item.name in BACKUP_DIR_NAMES:
-                            continue
-                        # Anything that survives here ends up mixed into the restored
-                        # server, so locked and read-only files must go too.
-                        robust_rmtree(item)
-
-                    copy_total = _count_files(tmp_root)
-                    report(0.55, _("Restoring files..."))
-                    for item in tmp_root.iterdir():
-                        _copy_tree_with_progress(item, root / item.name, on_file=on_copied)
-                else:
-                    extracted_worlds = self._iter_world_dirs(tmp_root)
-                    if not extracted_worlds:
-                        return False, _("This backup does not contain any world data.")
-                    backed_up = extracted_worlds[0]
-
-                    bedrock = is_bedrock(info.edition)
-                    container = root / BEDROCK_WORLDS_DIR if bedrock else root
-                    container.mkdir(parents=True, exist_ok=True)
-                    # The backup goes back as the world server.properties names, whatever
-                    # its folder was called when it was taken, so that it is the one the
-                    # server loads. That folder is all that is cleared: a world backup
-                    # holds one world and nothing else, so whatever else got deleted here
-                    # would be gone for good.
-                    dst = container / configured_level_name(root)
-
-                    copy_total = _count_files(backed_up)
-                    report(0.51, _("Clearing the old world..."))
-                    _remove_world_folders(info, dst)
-
-                    report(0.55, _("Restoring world..."))
-                    _copy_tree_with_progress(backed_up, dst, on_file=on_copied)
-
-            if not is_full or not self.bedrock_runtime_missing(server_id):
+            backups.restore(info, zip_path, report)
+            if info.is_remote or not backups.is_full_backup(zip_path) or not self.bedrock_runtime_missing(server_id):
                 report(1.0, _("Restored."))
                 return True, _("Restored.")
 

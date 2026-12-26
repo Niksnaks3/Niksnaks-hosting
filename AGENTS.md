@@ -22,9 +22,16 @@ empty folder first.
 | The server list, `servers.json` | `ServerManager` in `shared/backend/server_manager.py` |
 | `server.properties`, `eula.txt` | `ConfigManager` |
 | Records of installed mods, modpacks and datapacks | `ModState` in `mod_installer.py` |
+| Backups, and which old ones go | `backups.py` |
+| Resetting, importing and exporting worlds | `world_files.py` |
+| Mods and datapacks during a version change | `component_updates.py` |
 | Tunnel settings of one server | `playit_config.py` |
 | Which folders are worlds | `shared/utils/worlds.py` |
 | Web panel logins | `web/auth.py` |
+
+These modules do the work on disk. `ServerManager` decides whether a server may be
+touched right now and tells the rest of the app when it changed, so call its methods from
+the UI.
 
 `gtk_ui/` and `web/` call `shared/`. `shared/` never imports either of them.
 

@@ -116,7 +116,7 @@ class ResetTests(WorldFolderCase):
         make_world(self.root, "world", "old")
         make_world(self.root, "world_before_the_update", "somebody's copy")
 
-        ok, msg = self.manager.create_world_folder(self.info.id, "world")
+        ok, msg = self.manager.create_world_folder(self.info.id)
 
         self.assertTrue(ok, msg)
         self.assert_modpack_intact()
@@ -128,7 +128,7 @@ class ResetTests(WorldFolderCase):
         self.set_level_name("survival")
         make_world(self.root, "survival", "old")
 
-        ok, msg = self.manager.create_world_folder(self.info.id, "world")
+        ok, msg = self.manager.create_world_folder(self.info.id)
 
         self.assertTrue(ok, msg)
         self.assertFalse((self.root / "survival").exists())
@@ -140,7 +140,7 @@ class ResetTests(WorldFolderCase):
         make_world(neighbour.server_dir, "world", "the neighbour's world")
         self.set_level_name(f"../{neighbour.server_dir.name}")
 
-        ok, msg = self.manager.create_world_folder(self.info.id, "world")
+        ok, msg = self.manager.create_world_folder(self.info.id)
 
         self.assertTrue(ok, msg)
         self.assertEqual((neighbour.server_dir / "world" / "level.dat").read_text(), "the neighbour's world")

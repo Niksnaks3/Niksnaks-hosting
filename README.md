@@ -333,7 +333,8 @@ niksnaks_hosting/
 ├── web/                   # Browser control panel: stdlib HTTP server, auth, SSE,
 │   └── static/            # and the single-page app it serves (vanilla HTML/CSS/JS)
 └── shared/
-    ├── backend/           # server_manager, server_process, stats, mod_installer,
+    ├── backend/           # server_manager, server_process, backups, world_files,
+    │                      # component_updates, stats, mod_installer,
     │                      # java_manager, modrinth_client, curseforge_client,
     │                      # download_manager, playit_manager, bedrock_manager, …
     ├── remote/            # SSH hosts: key auth, Windows/Linux ops, adoption
