@@ -39,7 +39,10 @@
 
     <section class="hero">
         <div class="hero-background">
-            <img src="img/console.png" alt="" class="hero-img" width="780" height="671" decoding="async">
+            <picture>
+                <source media="(max-width: 768px) and (orientation: portrait)" srcset="img/hero-mobile.webp" width="1170" height="1760">
+                <img src="img/hero.webp" alt="" class="hero-img" width="2880" height="1360" fetchpriority="high" decoding="async">
+            </picture>
             <div class="hero-overlay"></div>
         </div>
         <div class="hero-content">

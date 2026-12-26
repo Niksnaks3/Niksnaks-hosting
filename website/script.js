@@ -82,7 +82,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 requestAnimationFrame(function () {
                     const scrolled = window.pageYOffset;
                     if (scrolled < heroHeight) {
-                        heroImg.style.transform = `translateY(${scrolled * 0.5}px) scale(1.1)`;
+                        heroImg.style.transform = `translateY(${scrolled * 0.5}px)`;
                     }
                     ticking = false;
                 });
