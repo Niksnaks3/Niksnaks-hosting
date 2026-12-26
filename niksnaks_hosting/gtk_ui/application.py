@@ -17,7 +17,6 @@ from niksnaks_hosting.shared.core.events import set_main_thread_dispatcher
 from niksnaks_hosting.shared.utils.constants import APP_ID
 from niksnaks_hosting.shared.utils.decoration_layout import with_minimize
 from niksnaks_hosting.shared.utils.deletion import (
-    delete_registered,
     purge_pending_deletions,
     register_pending_deletion,
     unregister_pending_deletion,
@@ -502,15 +501,18 @@ class NiksnaksHostingApplication(Adw.Application):
 
                 # Journaled before anything else: quitting inside the undo window --
                 # or crashing during the delete -- must not orphan the files, so the
-                # next launch inherits the promise to remove them.
-                register_pending_deletion(server_dir)
+                # next launch inherits the promise to remove them. The journal holds
+                # paths on this computer only, so a server on a host goes without.
+                if not server_info.is_remote:
+                    register_pending_deletion(server_dir)
                 self._server_manager.delete_server(server_id, delete_files=False)
 
                 def undo_delete():
                     if state["undone"]:
                         return
                     state["undone"] = True
-                    unregister_pending_deletion(server_dir)
+                    if not server_info.is_remote:
+                        unregister_pending_deletion(server_dir)
                     if self._server_manager.restore_server(server_snapshot):
                         self._window.sidebar.select_server(server_id)
                         info = self._server_manager.get_server(server_id)
@@ -523,11 +525,17 @@ class NiksnaksHostingApplication(Adw.Application):
                 def finalize_delete():
                     if state["undone"]:
                         return False
+
+                    def erase():
+                        if self._server_manager.delete_server_files(server_info) or not server_info.is_remote:
+                            return
+                        # Nothing tries again later for a host, so say what was left there.
+                        text = _('The files of "{}" are still on {}').format(server_info.name, server_info.host.name)
+                        GLib.idle_add(lambda: self._window.show_toast(text) and False)
+
                     # Off the main thread: deleting a big modded server takes long
                     # enough on Windows to freeze the interface visibly.
-                    threading.Thread(
-                        target=delete_registered, args=(server_dir,), daemon=True
-                    ).start()
+                    threading.Thread(target=erase, daemon=True).start()
                     return False
 
                 self._window.show_toast(

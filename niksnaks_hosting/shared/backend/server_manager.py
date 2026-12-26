@@ -2140,10 +2140,7 @@ class ServerManager(EventEmitter):
             except Exception:
                 pass
             if delete_files:
-                try:
-                    info.host.ops.remove_tree(info.host, str(info.server_dir))
-                except Exception:
-                    pass
+                self.delete_server_files(info)
         elif delete_files and info.server_dir.exists():
             # Journaled first: if a locked file wins this round, or the app dies
             # mid-delete, the next launch finishes the job.
@@ -2159,6 +2156,20 @@ class ServerManager(EventEmitter):
             self._withdraw_from_host(info)
         self._save()
         self.emit_on_main_thread("server-removed", server_id)
+
+    def delete_server_files(self, info: ServerInfo) -> bool:
+        """Delete a server's folder on whichever machine it is, and say whether it is gone.
+
+        For a server delete_server has already taken off the list. Blocking; call it from
+        a worker thread.
+        """
+        if not info.is_remote:
+            return delete_registered(info.server_dir)
+        try:
+            info.host.ops.remove_tree(info.host, str(info.server_dir))
+            return not info.server_dir.exists()
+        except Exception:
+            return False
 
     def servers_on_host(self, host_id: str) -> list[ServerInfo]:
         """Every server this app lists that lives on one particular machine."""
