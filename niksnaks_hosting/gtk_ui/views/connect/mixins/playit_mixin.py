@@ -16,7 +16,6 @@ from niksnaks_hosting.gtk_ui.dialogs.playit_setup import PlayitSetupDialog
 from niksnaks_hosting.shared.backend.playit_config import load_playit_config, save_playit_config
 from niksnaks_hosting.shared.utils.constants import (
     BEDROCK_DEFAULT_PORT,
-    LOADER_FABRIC,
     get_loader_display_name,
     is_bedrock,
     normalize_loader,
@@ -28,25 +27,15 @@ from ..utils import _open_uri
 
 
 class PlayitMixin:
-    def _server_loader(self) -> str:
-        if self._server_info:
-            return normalize_loader(self._server_info.loader_type)
-        return LOADER_FABRIC
-
-    def _bedrock_tunnel_port(self) -> int:
+    def _bedrock_tunnel_port(self, info) -> int:
         """UDP port the Bedrock tunnel should point at.
 
         A Bedrock Edition server listens on its own ``server-port``; on a Java server the
         Bedrock traffic is handled by Geyser, which listens on a separate configured port.
         """
-        if self._is_bedrock_server() and self._server_manager:
-            return self._server_manager.playit_manager._read_server_port(str(self._server_info.server_dir))
-        return int(self._cfg.get("bedrock_port", BEDROCK_DEFAULT_PORT))
-
-    def _other_bedrock_port(self, info, cfg: dict) -> int:
         if is_bedrock(info.edition):
             return self._server_manager.playit_manager._read_server_port(str(info.server_dir))
-        return int(cfg.get("bedrock_port", BEDROCK_DEFAULT_PORT))
+        return int(load_playit_config(info.server_dir).get("bedrock_port", BEDROCK_DEFAULT_PORT))
 
     def _load_server_config(self):
         root = self._server_dir()
@@ -102,12 +91,24 @@ class PlayitMixin:
         )
         return save_playit_config(root, existing)
 
-    def _propagate_tunnel_endpoint(self, endpoint_key: str, port: int, new_endpoint: str) -> None:
+    def _save_tunnel_endpoint(self, info, endpoint_key: str, endpoint: str) -> None:
+        """Record a tunnel's address for the server it was made for.
+
+        Making one takes a while, and _cfg holds the settings of whichever server is on
+        screen when it is done.
+        """
+        if self._server_info is info:
+            self._save_server_config({endpoint_key: endpoint})
+            return
+        save_playit_config(info.server_dir, {**load_playit_config(info.server_dir), endpoint_key: endpoint})
+
+    def _propagate_tunnel_endpoint(self, server_id: str, endpoint_key: str, port: int, new_endpoint: str) -> None:
+        """Give the other servers whose tunnel is on the same port the new address too."""
         if not self._server_manager:
             return
 
         for sid, info in self._server_manager._servers.items():
-            if sid == self._server_info.id:
+            if sid == server_id:
                 continue
             try:
                 cfg = load_playit_config(info.server_dir)
@@ -116,7 +117,7 @@ class PlayitMixin:
                 if endpoint_key == "java_endpoint":
                     other_port = self._server_manager.playit_manager._read_server_port(str(info.server_dir))
                 elif endpoint_key == "bedrock_endpoint":
-                    other_port = self._other_bedrock_port(info, cfg)
+                    other_port = self._bedrock_tunnel_port(info)
                 elif endpoint_key == "voicechat_endpoint":
                     other_port = int(cfg.get("voicechat_port", 24454))
                 else:
@@ -145,9 +146,9 @@ class PlayitMixin:
             except Exception:
                 pass
 
-    def _has_other_server_with_tunnel_on_port(self, endpoint_key: str, port: int) -> bool:
+    def _has_other_server_with_tunnel_on_port(self, server_id: str, endpoint_key: str, port: int) -> bool:
         for sid, info in self._server_manager._servers.items():
-            if sid == self._server_info.id:
+            if sid == server_id:
                 continue
             try:
                 cfg = load_playit_config(info.server_dir)
@@ -156,7 +157,7 @@ class PlayitMixin:
                 if endpoint_key == "java_endpoint":
                     other_port = self._server_manager.playit_manager._read_server_port(str(info.server_dir))
                 elif endpoint_key == "bedrock_endpoint":
-                    other_port = self._other_bedrock_port(info, cfg)
+                    other_port = self._bedrock_tunnel_port(info)
                 elif endpoint_key == "voicechat_endpoint":
                     other_port = int(cfg.get("voicechat_port", 24454))
                 else:
@@ -560,8 +561,9 @@ class PlayitMixin:
             return
 
         self._save_server_config()
-        server_id = self._server_info.id
-        server_dir = str(self._server_info.server_dir)
+        info = self._server_info
+        server_id = info.id
+        server_dir = str(info.server_dir)
         secret = str(self._cfg.get("secret", "")).strip()
         had_java_tunnel = bool(str(self._cfg.get("java_endpoint", "")).strip())
 
@@ -588,9 +590,9 @@ class PlayitMixin:
                 def ui_done():
                     self._java_tunnel_in_progress = False
                     if ok and endpoint:
-                        self._save_server_config({"java_endpoint": endpoint})
+                        self._save_tunnel_endpoint(info, "java_endpoint", endpoint)
                         java_port = self._server_manager.playit_manager._read_server_port(server_dir)
-                        self._propagate_tunnel_endpoint("java_endpoint", java_port, endpoint)
+                        self._propagate_tunnel_endpoint(info.id, "java_endpoint", java_port, endpoint)
                     self._refresh_status_row()
                     if ok:
                         self._toast(msg)
@@ -621,13 +623,17 @@ class PlayitMixin:
                         auto_install=True,
                     )
 
-                    if ok and endpoint and not self._has_other_server_with_tunnel_on_port("java_endpoint", old_port):
+                    if (
+                        ok
+                        and endpoint
+                        and not self._has_other_server_with_tunnel_on_port(info.id, "java_endpoint", old_port)
+                    ):
                         self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "tcp")
 
                     def ui_done():
                         self._java_tunnel_in_progress = False
                         if ok and endpoint:
-                            self._save_server_config({"java_endpoint": endpoint})
+                            self._save_tunnel_endpoint(info, "java_endpoint", endpoint)
                         self._refresh_status_row()
                         if not ok:
                             self._alert(_("Could not create Java tunnel"), msg)
@@ -664,19 +670,21 @@ class PlayitMixin:
             return
 
         self._save_server_config()
-        server_id = self._server_info.id
-        server_dir = str(self._server_info.server_dir)
+        info = self._server_info
         secret = str(self._cfg.get("secret", "")).strip()
         had_bedrock_tunnel = bool(str(self._cfg.get("bedrock_endpoint", "")).strip())
-        self._maybe_create_bedrock_tunnel(server_id, server_dir, secret, had_bedrock_tunnel)
+        self._maybe_create_bedrock_tunnel(info, secret, had_bedrock_tunnel)
 
-    def _maybe_create_bedrock_tunnel(self, server_id, server_dir, secret, had_bedrock_tunnel):
+    def _maybe_create_bedrock_tunnel(self, info, secret, had_bedrock_tunnel):
+        server_id = info.id
+        server_dir = str(info.server_dir)
+
         def start_operation():
             self._bedrock_in_progress = True
             self._refresh_status_row()
 
             def run():
-                br_port = self._bedrock_tunnel_port()
+                br_port = self._bedrock_tunnel_port(info)
                 if had_bedrock_tunnel:
                     ok, msg, endpoint = self._server_manager.playit_manager.regenerate_bedrock_tunnel(
                         server_id,
@@ -697,8 +705,8 @@ class PlayitMixin:
                 def ui_done():
                     self._bedrock_in_progress = False
                     if ok and endpoint:
-                        self._save_server_config({"bedrock_endpoint": endpoint})
-                        self._propagate_tunnel_endpoint("bedrock_endpoint", br_port, endpoint)
+                        self._save_tunnel_endpoint(info, "bedrock_endpoint", endpoint)
+                        self._propagate_tunnel_endpoint(info.id, "bedrock_endpoint", br_port, endpoint)
                     self._refresh_status_row()
                     if ok:
                         self._toast(msg)
@@ -710,13 +718,13 @@ class PlayitMixin:
             threading.Thread(target=run, daemon=True).start()
 
         if had_bedrock_tunnel:
-            br_port = self._bedrock_tunnel_port()
+            br_port = self._bedrock_tunnel_port(info)
 
             def on_bedrock_port_changed(_dialog, new_port):
                 if new_port == br_port:
                     return
                 old_port = br_port
-                if self._is_bedrock_server():
+                if is_bedrock(info.edition):
                     # The server itself listens on this port, so move the server, not Geyser.
                     self._server_manager.set_server_port(server_id, new_port)
                 else:
@@ -737,13 +745,17 @@ class PlayitMixin:
                         bedrock_port=new_port,
                     )
 
-                    if ok and endpoint and not self._has_other_server_with_tunnel_on_port("bedrock_endpoint", old_port):
+                    if (
+                        ok
+                        and endpoint
+                        and not self._has_other_server_with_tunnel_on_port(info.id, "bedrock_endpoint", old_port)
+                    ):
                         self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "udp")
 
                     def ui_done():
                         self._bedrock_in_progress = False
                         if ok and endpoint:
-                            self._save_server_config({"bedrock_endpoint": endpoint})
+                            self._save_tunnel_endpoint(info, "bedrock_endpoint", endpoint)
                         self._refresh_status_row()
                         if not ok:
                             self._alert(_("Could not create Bedrock tunnel"), msg)
@@ -763,12 +775,13 @@ class PlayitMixin:
 
         # Geyser/Floodgate bridge Bedrock clients into a Java server; a Bedrock Edition
         # server already speaks the protocol, so the tunnel points straight at it.
-        if self._is_bedrock_server():
+        if is_bedrock(info.edition):
             start_operation()
         elif self._has_mod_installed(server_dir, "geyser") and self._has_mod_installed(server_dir, "floodgate"):
             start_operation()
         else:
             self._confirm_required_mod_install(
+                info,
                 "Bedrock",
                 [
                     ("geyser", "Geyser"),
@@ -794,20 +807,22 @@ class PlayitMixin:
             return
 
         self._save_server_config()
-        server_id = self._server_info.id
-        server_dir = str(self._server_info.server_dir)
+        info = self._server_info
         secret = str(self._cfg.get("secret", "")).strip()
         had_voicechat_tunnel = bool(str(self._cfg.get("voicechat_endpoint", "")).strip())
 
-        self._maybe_create_voicechat_tunnel(server_id, server_dir, secret, had_voicechat_tunnel)
+        self._maybe_create_voicechat_tunnel(info, secret, had_voicechat_tunnel)
 
-    def _maybe_create_voicechat_tunnel(self, server_id, server_dir, secret, had_voicechat_tunnel):
+    def _maybe_create_voicechat_tunnel(self, info, secret, had_voicechat_tunnel):
+        server_id = info.id
+        server_dir = str(info.server_dir)
+
         def start_operation():
             self._voicechat_in_progress = True
             self._refresh_status_row()
 
             def run():
-                vc_port = int(self._cfg.get("voicechat_port", 24454))
+                vc_port = self._server_manager.get_voicechat_port(server_id)
                 if had_voicechat_tunnel:
                     ok, msg, endpoint = self._server_manager.playit_manager.regenerate_voicechat_tunnel(
                         server_id,
@@ -828,8 +843,8 @@ class PlayitMixin:
                 def ui_done():
                     self._voicechat_in_progress = False
                     if ok and endpoint:
-                        self._save_server_config({"voicechat_endpoint": endpoint})
-                        self._propagate_tunnel_endpoint("voicechat_endpoint", vc_port, endpoint)
+                        self._save_tunnel_endpoint(info, "voicechat_endpoint", endpoint)
+                        self._propagate_tunnel_endpoint(info.id, "voicechat_endpoint", vc_port, endpoint)
                     self._refresh_status_row()
                     if ok:
                         self._toast(msg)
@@ -871,14 +886,14 @@ class PlayitMixin:
                     if (
                         ok
                         and endpoint
-                        and not self._has_other_server_with_tunnel_on_port("voicechat_endpoint", old_port)
+                        and not self._has_other_server_with_tunnel_on_port(info.id, "voicechat_endpoint", old_port)
                     ):
                         self._server_manager.playit_manager._delete_tunnels_by_port(old_port, "udp")
 
                     def ui_done():
                         self._voicechat_in_progress = False
                         if ok and endpoint:
-                            self._save_server_config({"voicechat_endpoint": endpoint})
+                            self._save_tunnel_endpoint(info, "voicechat_endpoint", endpoint)
                         self._refresh_status_row()
                         if not ok:
                             self._alert(_("Could not create Voice Chat tunnel"), msg)
@@ -903,6 +918,7 @@ class PlayitMixin:
             start_operation()
         else:
             self._confirm_required_mod_install(
+                info,
                 "Voice Chat",
                 [("simple-voice-chat", "Simple Voice Chat")],
                 start_operation,
@@ -926,7 +942,8 @@ class PlayitMixin:
         def confirmed_delete():
             self._java_tunnel_in_progress = True
             self._refresh_status_row()
-            server_dir = str(self._server_info.server_dir)
+            info = self._server_info
+            server_dir = str(info.server_dir)
             secret = str(self._cfg.get("secret", "")).strip()
 
             def run():
@@ -939,9 +956,9 @@ class PlayitMixin:
                 def ui_done():
                     self._java_tunnel_in_progress = False
                     if ok or "No java tunnel found" in str(msg):
-                        self._save_server_config({"java_endpoint": ""})
+                        self._save_tunnel_endpoint(info, "java_endpoint", "")
                         java_port = self._server_manager.playit_manager._read_server_port(server_dir)
-                        self._propagate_tunnel_endpoint("java_endpoint", java_port, "")
+                        self._propagate_tunnel_endpoint(info.id, "java_endpoint", java_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
                     if ok:
@@ -975,7 +992,8 @@ class PlayitMixin:
         def confirmed_delete():
             self._bedrock_in_progress = True
             self._refresh_status_row()
-            server_dir = str(self._server_info.server_dir)
+            info = self._server_info
+            server_dir = str(info.server_dir)
             secret = str(self._cfg.get("secret", "")).strip()
 
             def run():
@@ -988,9 +1006,9 @@ class PlayitMixin:
                 def ui_done():
                     self._bedrock_in_progress = False
                     if ok or "No bedrock tunnel found" in str(msg):
-                        self._save_server_config({"bedrock_endpoint": ""})
-                        br_port = self._server_manager.get_bedrock_port(self._server_info.id)
-                        self._propagate_tunnel_endpoint("bedrock_endpoint", br_port, "")
+                        self._save_tunnel_endpoint(info, "bedrock_endpoint", "")
+                        br_port = self._server_manager.get_bedrock_port(info.id)
+                        self._propagate_tunnel_endpoint(info.id, "bedrock_endpoint", br_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
                     if ok:
@@ -1024,7 +1042,8 @@ class PlayitMixin:
         def confirmed_delete():
             self._voicechat_in_progress = True
             self._refresh_status_row()
-            server_dir = str(self._server_info.server_dir)
+            info = self._server_info
+            server_dir = str(info.server_dir)
             secret = str(self._cfg.get("secret", "")).strip()
 
             def run():
@@ -1037,9 +1056,9 @@ class PlayitMixin:
                 def ui_done():
                     self._voicechat_in_progress = False
                     if ok or "No voice chat tunnel found" in str(msg):
-                        self._save_server_config({"voicechat_endpoint": ""})
-                        vc_port = self._server_manager.get_voicechat_port(self._server_info.id)
-                        self._propagate_tunnel_endpoint("voicechat_endpoint", vc_port, "")
+                        self._save_tunnel_endpoint(info, "voicechat_endpoint", "")
+                        vc_port = self._server_manager.get_voicechat_port(info.id)
+                        self._propagate_tunnel_endpoint(info.id, "voicechat_endpoint", vc_port, "")
                         self._load_server_config()
                     self._refresh_status_row()
                     if ok:
@@ -1078,15 +1097,13 @@ class PlayitMixin:
 
         return False
 
-    def _exact_compatible_modrinth_version(self, project_id: str):
-        if not self._server_info:
-            return None
+    def _exact_compatible_modrinth_version(self, info, project_id: str):
         from niksnaks_hosting.shared.backend import modrinth_client
 
-        mc_version = str(self._server_info.mc_version or "").strip()
+        mc_version = str(info.mc_version or "").strip()
         if not mc_version:
             return None
-        loader = self._server_loader()
+        loader = normalize_loader(info.loader_type)
         versions = modrinth_client.get_project_versions(project_id)
         for version in versions:
             loaders = [str(name).lower() for name in (version.loaders or [])]
@@ -1094,10 +1111,8 @@ class PlayitMixin:
                 return version
         return None
 
-    def _record_tunnel_installed_mod(self, project_id: str, title: str, version) -> None:
-        if not self._server_info:
-            return
-        state_path = self._server_info.server_dir / ".niksnaks-hosting-mod-installs.json"
+    def _record_tunnel_installed_mod(self, info, project_id: str, title: str, version) -> None:
+        state_path = info.server_dir / ".niksnaks-hosting-mod-installs.json"
         try:
             data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
             mods = data.get("mods") if isinstance(data.get("mods"), dict) else {}
@@ -1111,13 +1126,11 @@ class PlayitMixin:
         except Exception:
             pass
 
-    def _record_tunnel_dependency_installs(self, parent_filename: str, dep_versions: list) -> None:
-        if not self._server_info:
-            return
+    def _record_tunnel_dependency_installs(self, info, parent_filename: str, dep_versions: list) -> None:
         parent_key = str(parent_filename or "").strip().lower()
         if not parent_key:
             return
-        state_path = self._server_info.server_dir / ".niksnaks-hosting-mod-dependencies.json"
+        state_path = info.server_dir / ".niksnaks-hosting-mod-dependencies.json"
         try:
             data = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
             req = data.get("required_by") if isinstance(data.get("required_by"), dict) else {}
@@ -1136,6 +1149,7 @@ class PlayitMixin:
                 dep_filename = str(getattr(dep, "filename", "") or "").strip()
                 if dep_project_id and dep_filename:
                     self._record_tunnel_installed_mod(
+                        info,
                         dep_project_id,
                         dep_title or dep_project_id,
                         dep,
@@ -1144,26 +1158,24 @@ class PlayitMixin:
         except Exception:
             pass
 
-    def _install_tunnel_mod(self, project_id: str, title: str) -> tuple[bool, str]:
-        if not self._server_info:
-            return False, _("No server selected")
+    def _install_tunnel_mod(self, info, project_id: str, title: str) -> tuple[bool, str]:
         from niksnaks_hosting.shared.backend import modrinth_client
 
-        version = self._exact_compatible_modrinth_version(project_id)
+        version = self._exact_compatible_modrinth_version(info, project_id)
         if not version:
-            loader_name = get_loader_display_name(self._server_loader())
+            loader_name = get_loader_display_name(info.loader_type)
             return False, _("{} is not available for {} on Minecraft {}").format(
-                title, loader_name, self._server_info.mc_version
+                title, loader_name, info.mc_version
             )
 
-        mods_dir = self._server_info.server_dir / "mods"
+        mods_dir = info.server_dir / "mods"
         mods_dir.mkdir(parents=True, exist_ok=True)
         installed_names = {path.name.lower() for path in mods_dir.glob("*.jar")}
 
         deps = modrinth_client.resolve_required_dependencies(
             version.version_id,
-            self._server_info.mc_version,
-            self._server_loader(),
+            info.mc_version,
+            normalize_loader(info.loader_type),
         )
         for dep in deps:
             dep_name = str(dep.filename).strip()
@@ -1177,33 +1189,33 @@ class PlayitMixin:
         if str(version.filename).lower() not in installed_names:
             modrinth_client.download_to(version.download_url, mods_dir / version.filename)
 
-        self._record_tunnel_installed_mod(version.project_id or project_id, title, version)
-        self._record_tunnel_dependency_installs(version.filename, deps)
+        self._record_tunnel_installed_mod(info, version.project_id or project_id, title, version)
+        self._record_tunnel_dependency_installs(info, version.filename, deps)
 
         playit = self._server_manager.playit_manager
         if project_id == "geyser":
-            playit.configure_geyser_mod(self._server_info.server_dir)
+            playit.configure_geyser_mod(info.server_dir)
         elif project_id == "floodgate":
-            playit.configure_floodgate_mod(self._server_info.server_dir)
+            playit.configure_floodgate_mod(info.server_dir)
         elif project_id == "simple-voice-chat":
             from niksnaks_hosting.shared.backend.playit_config import load_playit_config
 
-            vc_cfg = load_playit_config(self._server_info.server_dir)
+            vc_cfg = load_playit_config(info.server_dir)
             vc_port = int(vc_cfg.get("voicechat_port", 24454))
             playit.configure_voicechat_mod(
-                self._server_info.server_dir,
-                self._server_info.id,
+                info.server_dir,
+                info.id,
                 endpoint=str(vc_cfg.get("voicechat_endpoint", "")).strip(),
                 voicechat_port=vc_port,
             )
 
         return True, _("Installed {}").format(title)
 
-    def _confirm_required_mod_install(self, tunnel_name: str, mods: list[tuple[str, str]], on_confirm):
+    def _confirm_required_mod_install(self, info, tunnel_name: str, mods: list[tuple[str, str]], on_confirm):
         dialog = Adw.AlertDialog()
         dialog.set_heading(_("Add {} tunnel?").format(tunnel_name))
         names = ", ".join(title for _project_id, title in mods)
-        loader_name = get_loader_display_name(self._server_loader())
+        loader_name = get_loader_display_name(info.loader_type)
         dialog.set_body(
             _("This tunnel needs {}. Niksnaks-Hosting can install compatible {} versions automatically.").format(
                 names, loader_name
@@ -1232,10 +1244,10 @@ class PlayitMixin:
                 warnings: list[str] = []
                 installed: list[str] = []
                 for project_id, title in mods:
-                    if self._has_mod_installed(str(self._server_info.server_dir), project_id):
+                    if self._has_mod_installed(str(info.server_dir), project_id):
                         continue
                     try:
-                        ok, msg = self._install_tunnel_mod(project_id, title)
+                        ok, msg = self._install_tunnel_mod(info, project_id, title)
                     except Exception as exc:
                         ok, msg = False, _("Could not install {}: {}").format(title, exc)
                     if ok:

@@ -612,9 +612,6 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def _is_remote(self) -> bool:
-        return bool(self._server_info and self._server_info.is_remote)
-
     @staticmethod
     def _move_within_server(source, target) -> None:
         """Move a file or folder inside one server, wherever that server is.
@@ -629,10 +626,10 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             return
         shutil.move(str(source), str(target))
 
-    def _erase_for_good(self, trashed) -> None:
-        """Delete what the undo window has run out on, on whichever machine it is."""
-        info = self._server_info
-        if info is not None and info.is_remote:
+    @staticmethod
+    def _erase_for_good(info: ServerInfo, trashed) -> None:
+        """Delete what the undo window has run out on, on whichever machine *info* is."""
+        if info.is_remote:
             host = info.host
             host.ops.remove_tree(host, str(trashed))
             return
@@ -653,7 +650,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
 
         trash_name = f"{target.name}.{uuid.uuid4().hex}.trash"
         trashed = trash_dir / trash_name
-        remote = self._is_remote()
+        info = self._server_info
+        remote = info.is_remote
 
         try:
             self._move_within_server(target, trashed)
@@ -697,7 +695,7 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             # interface, and on a host it is a walk of the folder over SSH besides.
             def erase() -> None:
                 try:
-                    self._erase_for_good(trashed)
+                    self._erase_for_good(info, trashed)
                 except Exception:
                     pass
 
