@@ -1,0 +1,5 @@
+option('update_check',
+  type: 'boolean',
+  value: false,
+  description: 'Let the Flatpak look for new versions itself. Only for builds in the Flatpak repo of this project.',
+)

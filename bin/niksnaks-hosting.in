@@ -15,6 +15,8 @@ if not niksnaks_hosting_data_dir:
 
 os.environ["NIKSNAKS_HOSTING_DATA_DIR"] = niksnaks_hosting_data_dir
 
+os.environ.setdefault("NIKSNAKS_HOSTING_UPDATE_CHECK", "@UPDATE_CHECK@")
+
 # Create the data dir if it does not exist
 try:
     os.makedirs(niksnaks_hosting_data_dir, exist_ok=True)

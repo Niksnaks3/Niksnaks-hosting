@@ -46,7 +46,7 @@ class AppUpdater:
         if update_manager.is_windows_install():
             GLib.timeout_add_seconds(WINDOWS_FIRST_CHECK_SECONDS, self._check_windows_once)
             GLib.timeout_add_seconds(WINDOWS_CHECK_INTERVAL_SECONDS, self._check_windows_repeating)
-        elif update_manager.is_flatpak():
+        elif update_manager.checks_flatpak_updates():
             self._start_flatpak_monitor()
             GLib.timeout_add_seconds(FLATPAK_FIRST_CHECK_SECONDS, self._check_flatpak_once)
             GLib.timeout_add_seconds(FLATPAK_CHECK_INTERVAL_SECONDS, self._check_flatpak_repeating)

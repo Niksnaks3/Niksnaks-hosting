@@ -10,6 +10,8 @@ from pathlib import Path
 import gi
 from gi.repository import GLib
 
+from niksnaks_hosting.shared.utils.constants import APP_ID
+
 kernel32 = ctypes.windll.kernel32
 user32 = ctypes.windll.user32
 shell32 = ctypes.windll.shell32
@@ -448,7 +450,7 @@ class WindowsTrayManager:
         return img
 
     def _find_svg_path(self) -> Path | None:
-        svg_name = "com.niksnakshosting.NiksnaksHosting.svg"
+        svg_name = f"{APP_ID}.svg"
         if getattr(sys, "frozen", False):
             bundle_dir = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
             candidates = [

@@ -150,6 +150,10 @@ msgstr ""
 msgid "Create, run and manage Minecraft servers."
 msgstr ""
 
+#: niksnaks_hosting/gtk_ui/dialogs/about.py:24
+msgid "A modified version of Hosty by Sugarycandybar, changed since August 2026."
+msgstr ""
+
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:28
 msgid "Acknowledgements"
 msgstr ""

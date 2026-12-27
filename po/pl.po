@@ -156,6 +156,10 @@ msgstr "Automatyczna kopia pominięta: {}"
 msgid "Create, run and manage Minecraft servers."
 msgstr "Twórz i uruchamiaj serwery Minecraft oraz zarządzaj nimi."
 
+#: niksnaks_hosting/gtk_ui/dialogs/about.py:24
+msgid "A modified version of Hosty by Sugarycandybar, changed since August 2026."
+msgstr "Zmodyfikowana wersja programu Hosty autorstwa Sugarycandybar, zmieniana od sierpnia 2026 r."
+
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:28
 msgid "Acknowledgements"
 msgstr "Podziękowania"

@@ -6,6 +6,7 @@ from threading import Thread
 
 kernel32 = ctypes.windll.kernel32
 
+# Still the old app ID, so a new version notices an old one that is running.
 EVENT_NAME = "com.niksnakshosting.NiksnaksHosting-SingleInstance"
 EVENT_MODIFY_STATE = 0x0002
 SYNCHRONIZE = 0x00100000

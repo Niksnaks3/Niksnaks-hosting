@@ -160,6 +160,73 @@ def migrate_legacy_data(data_dir: Path) -> bool:
 
     return True
 
+def rewrite_paths_of_old_app_id(data_dir: Path, old_id: str, new_id: str) -> None:
+    """Point saved paths at the data folder of the new Flatpak ID.
+
+    Flatpak moves the folder itself when it replaces the old ID with the new one, but the full
+    paths inside these files still name the old folder.
+    """
+    new_root = str(data_dir)
+    marker = f"/.var/app/{new_id}/"
+    if marker not in new_root:
+        return
+    old_root = new_root.replace(marker, f"/.var/app/{old_id}/")
+
+    def moved(value):
+        if isinstance(value, str) and (value == old_root or value.startswith(old_root + "/")):
+            return new_root + value[len(old_root) :]
+        return value
+
+    def move_keys(entries, keys: tuple[str, ...]) -> None:
+        for entry in entries if isinstance(entries, list) else []:
+            # The path of a server on another computer is a path over there, and can look the
+            # same when the user has the same name on both.
+            if not isinstance(entry, dict) or entry.get("host_id"):
+                continue
+            for key in keys:
+                if key in entry:
+                    entry[key] = moved(entry[key])
+
+    def move_servers(data):
+        move_keys(data.get("servers"), ("path", "icon_path"))
+        return data
+
+    def move_hosts(data):
+        move_keys(data.get("hosts"), ("key_path",))
+        return data
+
+    for name, change in (
+        ("servers.json", move_servers),
+        ("hosts.json", move_hosts),
+        ("pending-deletions.json", lambda data: [moved(path) for path in data]),
+    ):
+        try:
+            _rewrite_json(Path(data_dir) / name, old_root, change)
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+
+def _rewrite_json(path: Path, needle: str, change) -> None:
+    # storage.py imports constants.py, which runs this module while it loads.
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    before = json.dumps(data)
+    if needle not in before:
+        return
+    data = change(data)
+    if json.dumps(data) == before:
+        return
+
+    staging = path.with_name(f"{path.name}.{os.getpid()}.new")
+    try:
+        with open(staging, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), path.stat().st_mode & 0o777)
+            json.dump(data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
+
 def _configured_server_dirs(config_path: Path) -> list[Path]:
     try:
         data = json.loads(config_path.read_text(encoding="utf-8"))

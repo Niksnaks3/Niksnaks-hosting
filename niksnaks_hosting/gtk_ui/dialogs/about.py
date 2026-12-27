@@ -16,12 +16,19 @@ def show_about_dialog(parent):
     about.set_license_type(Gtk.License.GPL_3_0)
     about.set_comments(
         _("Create, run and manage Minecraft servers.")
+        + "\n\n"
+        + _("A modified version of Hosty by Sugarycandybar, changed since August 2026.")
     )
     if APP_WEBSITE:
         about.set_website(APP_WEBSITE)
         about.set_issue_url(APP_WEBSITE + "/issues")
     about.add_acknowledgement_section(
         _("Acknowledgements"),
-        ["Fabric https://fabricmc.net", "Modrinth https://modrinth.com", "Playit https://playit.gg"],
+        [
+            "Hosty https://github.com/sugarycandybar/Hosty",
+            "Fabric https://fabricmc.net",
+            "Modrinth https://modrinth.com",
+            "Playit https://playit.gg",
+        ],
     )
     about.present(parent)

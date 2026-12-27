@@ -4,7 +4,8 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-APP_ID="com.niksnakshosting.NiksnaksHosting"
+APP_ID="io.github.niksnaks3.Niksnaks-hosting"
+OLD_APP_ID="com.niksnakshosting.NiksnaksHosting"
 MANIFEST="packaging/flatpak/$APP_ID.yml"
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' niksnaks_hosting/version.py)"
 REPO="${REPO:-build/flatpak-repo}"
@@ -45,6 +46,21 @@ flatpak-builder \
   "${sign[@]}" \
   build/flatpak-build \
   "$MANIFEST"
+
+# Installs with the old ID switch to the new one on their next update, and Flatpak moves
+# their data along.
+for file in "$REPO/refs/heads/app/$OLD_APP_ID"/*/*; do
+  [ -f "$file" ] || continue
+  ref="${file#"$REPO/refs/heads/"}"
+  echo "==> Pointing $ref at $APP_ID"
+  flatpak build-commit-from \
+    "${sign[@]}" \
+    --no-update-summary \
+    --src-ref="$ref" \
+    --end-of-life-rebase="$OLD_APP_ID=$APP_ID" \
+    "$REPO" \
+    "$ref"
+done
 
 echo "==> Updating repo summary and deltas"
 flatpak build-update-repo \

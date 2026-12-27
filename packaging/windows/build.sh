@@ -26,7 +26,7 @@ python -m PyInstaller --version >/dev/null \
 
 echo "==> Rendering application icon"
 mkdir -p build
-python packaging/windows/make_icon.py packaging/linux/com.niksnakshosting.NiksnaksHosting.svg "$ICO"
+python packaging/windows/make_icon.py packaging/linux/io.github.niksnaks3.Niksnaks-hosting.svg "$ICO"
 
 echo "==> Compiling translations"
 rm -rf build/share/locale

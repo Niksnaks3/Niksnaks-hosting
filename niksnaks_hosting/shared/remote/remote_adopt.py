@@ -14,7 +14,7 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from niksnaks_hosting.shared.utils.constants import APP_ID
+from niksnaks_hosting.shared.utils.constants import APP_ID, LEGACY_APP_ID
 
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.backend.server_manager import ServerManager
@@ -32,6 +32,8 @@ CONFIG_NAME = "servers.json"
 DATA_DIR_CANDIDATES = {
     "posix": (
         f".var/app/{APP_ID}/data/niksnaks-hosting",
+        # A host that still runs a version with the old ID.
+        f".var/app/{LEGACY_APP_ID}/data/niksnaks-hosting",
         ".local/share/niksnaks-hosting",
         # A Mac counts as POSIX here, but keeps its data in another place.
         "Library/Application Support/Niksnaks-Hosting",

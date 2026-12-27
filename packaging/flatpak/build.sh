@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-APP_ID="com.niksnakshosting.NiksnaksHosting"
+APP_ID="io.github.niksnaks3.Niksnaks-hosting"
 MANIFEST="packaging/flatpak/$APP_ID.yml"
 VERSION="$(python3 -c 'exec(open("niksnaks_hosting/version.py").read()); print(__version__)')"
 BUNDLE="dist/Niksnaks-Hosting-$VERSION.flatpak"

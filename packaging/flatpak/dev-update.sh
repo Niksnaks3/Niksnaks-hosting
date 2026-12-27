@@ -8,13 +8,23 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
-APP_ID="com.niksnakshosting.NiksnaksHosting"
+APP_ID="io.github.niksnaks3.Niksnaks-hosting"
 MANIFEST="packaging/flatpak/$APP_ID.yml"
 REPO="$PROJECT_ROOT/build/flatpak-repo"
 REMOTE="niksnaks-local"
+OLD_APP_ID="com.niksnakshosting.NiksnaksHosting"
 
 command -v flatpak >/dev/null || { echo "flatpak is not installed."; exit 1; }
 command -v flatpak-builder >/dev/null || { echo "flatpak-builder is not installed."; exit 1; }
+
+# Flatpak only moves the old data when the new ID has none yet, so a first run of a separate
+# install would leave the servers behind.
+if [ -d "$HOME/.var/app/$OLD_APP_ID" ] && [ ! -L "$HOME/.var/app/$OLD_APP_ID" ] \
+  && [ ! -e "$HOME/.var/app/$APP_ID" ]; then
+  echo "Your servers are still in the data folder of the old app ID, $OLD_APP_ID."
+  echo "Move them first. The README explains how, under 'Moving from the old app ID'."
+  exit 1
+fi
 
 echo "==> Ensuring Flathub remote and GNOME runtime"
 flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo

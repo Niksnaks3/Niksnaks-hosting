@@ -31,6 +31,16 @@ def is_flatpak() -> bool:
     return bool(os.environ.get("FLATPAK_ID")) or os.path.exists("/.flatpak-info")
 
 
+def checks_flatpak_updates() -> bool:
+    """Whether this Flatpak looks for updates itself.
+
+    Only builds for this project's own Flatpak repo do, through the update_check option in
+    meson_options.txt. A store such as Flathub delivers updates itself, and can have a release
+    later than GitHub.
+    """
+    return is_flatpak() and os.environ.get("NIKSNAKS_HOSTING_UPDATE_CHECK") == "1"
+
+
 def is_windows_install() -> bool:
     return sys.platform == "win32" and bool(getattr(sys, "frozen", False))
 

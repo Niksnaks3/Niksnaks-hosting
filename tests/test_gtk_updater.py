@@ -46,3 +46,24 @@ class EmptyFlatpakUpdateTest(GtkCase):
 
     def test_restart_is_offered_when_something_else_installed_the_update(self):
         self.assertEqual(self.finish_empty_update(installed=NEW), [("Update installed", "Restart")])
+
+
+class FlatpakUpdateCheckStartTest(GtkCase):
+    def started(self, update_check: str) -> bool:
+        from niksnaks_hosting.gtk_ui import updater
+
+        env = {"FLATPAK_ID": "app", "NIKSNAKS_HOSTING_UPDATE_CHECK": update_check}
+        with (
+            mock.patch.dict("os.environ", env),
+            mock.patch.object(updater.AppUpdater, "_start_flatpak_monitor") as monitor,
+            mock.patch.object(updater.GLib, "timeout_add_seconds") as timer,
+        ):
+            updater.AppUpdater(mock.Mock(), lambda: None).start()
+        self.assertEqual(monitor.called, timer.called)
+        return monitor.called
+
+    def test_a_store_build_never_looks_for_updates(self):
+        self.assertFalse(self.started("0"))
+
+    def test_a_build_for_our_own_repo_does(self):
+        self.assertTrue(self.started("1"))

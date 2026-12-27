@@ -1,4 +1,4 @@
-app-id: com.niksnakshosting.NiksnaksHosting
+app-id: io.github.niksnaks3.Niksnaks-hosting
 runtime: org.gnome.Platform
 runtime-version: "50"
 sdk: org.gnome.Sdk
@@ -12,6 +12,8 @@ modules:
   - python3-requirements.json
   - name: niksnaks-hosting
     buildsystem: meson
+    config-opts:
+      - -Dupdate_check=true
     sources:
       - type: dir
         path: ../../

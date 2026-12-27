@@ -1,5 +1,6 @@
 conf = configuration_data()
 conf.set('PYTHON', python.full_path())
+conf.set10('UPDATE_CHECK', get_option('update_check'))
 conf.set('VERSION', meson.project_version())
 # Use absolute path for pkgdatadir
 conf.set('pkgdatadir', get_option('prefix') / get_option('datadir'))

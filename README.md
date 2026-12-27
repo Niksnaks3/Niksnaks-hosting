@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="packaging/linux/com.niksnakshosting.NiksnaksHosting.svg" width="120" alt="Niksnaks-Hosting icon" />
+<img src="packaging/linux/io.github.niksnaks3.Niksnaks-hosting.svg" width="120" alt="Niksnaks-Hosting icon" />
 
 # Niksnaks-Hosting
 
@@ -149,6 +149,29 @@ flatpak install --user dist/Niksnaks-Hosting-*.flatpak
 `dist/`. While developing, `./packaging/flatpak/dev-update.sh` rebuilds the installed
 Flatpak in place.
 
+#### Moving from the old app ID
+
+Up to version 1.7.1 the Flatpak was called `com.niksnakshosting.NiksnaksHosting`. Now it is
+`io.github.niksnaks3.Niksnaks-hosting`. Run this once to switch, and your servers and settings
+move along:
+
+```bash
+flatpak update
+```
+
+Do this **before** you install the new version in another way, such as from a bundle or a
+store. Those install it as a separate app, which cannot see your old servers. To move them by
+hand, quit both apps, make sure the new one has not been opened yet, and run:
+
+```bash
+cd ~/.var/app
+mv -nT com.niksnakshosting.NiksnaksHosting io.github.niksnaks3.Niksnaks-hosting &&
+  ln -sT io.github.niksnaks3.Niksnaks-hosting com.niksnakshosting.NiksnaksHosting
+```
+
+The link keeps the old location working for other computers that control these servers over
+SSH.
+
 <details>
 <summary>Linux: build from source with Meson</summary>
 
@@ -296,7 +319,7 @@ a new version needs no change there. Changes to the page go live through
    - `version` in `pyproject.toml`
    - the version badge at the top of this README
    - a new `<release>` entry at the top of `<releases>` in
-     `packaging/linux/com.niksnakshosting.NiksnaksHosting.metainfo.xml`
+     `packaging/linux/io.github.niksnaks3.Niksnaks-hosting.metainfo.xml`
      (GNOME Software shows the newest entry as the update's version)
 2. Commit, then tag and push:
 
@@ -371,6 +394,10 @@ Free software under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
 ## Acknowledgements
 
 Developed by **[niksnaks3](https://github.com/Niksnaks3)**.
+
+Niksnaks-Hosting is a modified version of [**Hosty**](https://github.com/sugarycandybar/Hosty)
+by [Sugarycandybar](https://github.com/sugarycandybar), and has been changed since August 2026.
+Hosty is free software under GPL-3.0-or-later too.
 
 Thanks to [Modrinth](https://modrinth.com), [CurseForge](https://www.curseforge.com) and
 [Playit.gg](https://playit.gg) for their APIs, to

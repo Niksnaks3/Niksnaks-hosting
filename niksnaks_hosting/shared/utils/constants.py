@@ -6,7 +6,9 @@ from urllib.parse import quote
 
 from niksnaks_hosting.version import __version__
 
-APP_ID = "com.niksnakshosting.NiksnaksHosting"
+APP_ID = "io.github.niksnaks3.Niksnaks-hosting"
+# The ID up to version 1.7.1. Flatpak names the data folder after the ID.
+LEGACY_APP_ID = "com.niksnakshosting.NiksnaksHosting"
 APP_NAME = "Niksnaks-Hosting"
 APP_VERSION = __version__
 APP_WEBSITE = "https://github.com/Niksnaks3/Niksnaks-hosting"
@@ -47,6 +49,14 @@ if not _DATA_DIR_OVERRIDE:
         migrate_legacy_data(DATA_DIR)
     except Exception:
         pass
+
+# Not only without the override, because the launcher in the Flatpak always sets it.
+try:
+    from niksnaks_hosting.shared.utils.migration import rewrite_paths_of_old_app_id
+
+    rewrite_paths_of_old_app_id(DATA_DIR, LEGACY_APP_ID, APP_ID)
+except Exception:
+    pass
 
 FABRIC_META_BASE = "https://meta.fabricmc.net/v2/versions"
 FABRIC_GAME_VERSIONS_URL = f"{FABRIC_META_BASE}/game"

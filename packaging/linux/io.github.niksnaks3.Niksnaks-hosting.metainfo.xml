@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.niksnakshosting.NiksnaksHosting</id>
+  <id>io.github.niksnaks3.Niksnaks-hosting</id>
   <name>Niksnaks-Hosting</name>
   <summary>Host Minecraft servers</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer id="com.niksnakshosting">
+  <developer id="io.github.niksnaks3">
     <name>niksnaks3</name>
   </developer>
   <update_contact>niksnaks3@outlook.com</update_contact>
@@ -42,7 +42,7 @@
     <color type="primary" scheme_preference="light">#e8f5e9</color>
     <color type="primary" scheme_preference="dark">#1e1f1f</color>
   </branding>
-  <launchable type="desktop-id">com.niksnakshosting.NiksnaksHosting.desktop</launchable>
+  <launchable type="desktop-id">io.github.niksnaks3.Niksnaks-hosting.desktop</launchable>
   <url type="homepage">https://github.com/Niksnaks3/Niksnaks-hosting</url>
   <url type="bugtracker">https://github.com/Niksnaks3/Niksnaks-hosting/issues</url>
   <releases>
@@ -241,31 +241,31 @@
   <content_rating type="oars-1.1"/>
   <screenshots>
     <screenshot>
-      <image type="source">screenshots/mods.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/mods.png</image>
       <caption xml:lang="en">Install and manage mods</caption>
     </screenshot>
     <screenshot>
-      <image type="source">screenshots/connect.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/connect.png</image>
       <caption xml:lang="en">Share local servers</caption>
     </screenshot>
     <screenshot type="default">
-      <image type="source">screenshots/console.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/console.png</image>
       <caption xml:lang="en">Server console and logs</caption>
     </screenshot>
     <screenshot>
-      <image type="source">screenshots/properties.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/properties.png</image>
       <caption xml:lang="en">Edit server properties</caption>
     </screenshot>
     <screenshot>
-      <image type="source">screenshots/backups.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/backups.png</image>
       <caption xml:lang="en">Create and restore backups</caption>
     </screenshot>
     <screenshot>
-      <image type="source">screenshots/files.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/files.png</image>
       <caption xml:lang="en">Manage world files and backups</caption>
     </screenshot>
     <screenshot>
-      <image type="source">screenshots/performance.png</image>
+      <image type="source">https://raw.githubusercontent.com/Niksnaks3/Niksnaks-hosting/99a5b8abdeb63dd5e8b4263b5182ad797e3abe61/packaging/linux/screenshots/performance.png</image>
       <caption xml:lang="en">Monitor server performance</caption>
     </screenshot>
   </screenshots>
