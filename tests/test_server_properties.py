@@ -1,6 +1,6 @@
-"""What goes into a server's server.properties before the server gets to read it.
+"""What the app writes to server.properties before the server reads it.
 
-Run with:  python -m unittest
+Run with: python -m unittest
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("NIKSNAKS_HOSTING_DATA_DIR", _TMP.name)
 
@@ -57,7 +57,7 @@ class BeforeStartTests(ServerFolderCase):
         return process
 
     def test_a_new_java_server_starts_with_the_whitelist_off(self):
-        # What the create dialog leaves: no white-list= at all, which Minecraft 26.3 and
+        # What the create dialog writes. It has no white-list= line, which Minecraft 26.3 and
         # later fill in as true on the first start.
         self.write("motd=a Niksnaks-Hosting server\nserver-port=25565\n")
         process = self.prepare(EDITION_JAVA)

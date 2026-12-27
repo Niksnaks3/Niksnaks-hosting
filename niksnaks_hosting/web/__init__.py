@@ -1,1 +1,1 @@
-"""The optional web control panel: the app's servers, driven from a browser."""
+"""The optional web panel, for controlling the app's servers from a browser."""

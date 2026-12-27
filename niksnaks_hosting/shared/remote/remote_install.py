@@ -22,22 +22,21 @@ if TYPE_CHECKING:
 
 ProgressFn = Callable[[float, str], None]
 
-# The installers are Java programs, so they run on the host beside the server they are
-# building. Nothing is fetched to this machine and pushed across.
+# The installers are Java programs and run on the host. Nothing is downloaded to this computer
+# first.
 INSTALL_TIMEOUT = 1800
 
-# Short, because on a Windows host it lengthens every path in the Bedrock package, the
-# longest of which already takes 124 of the 260 characters Windows allows.
+# Short, because it is part of every path in the Bedrock package. The longest of those is 124
+# characters, and Windows allows 260.
 HOST_INSTALL_PREFIX = ".nh-install-"
 
 
 class RemoteLoaderInstaller:
     """Installs a Minecraft server and its mod loader on a host.
 
-    This mirrors what DownloadManager does locally, with two differences that matter:
-    the downloads happen on the host, and the installer runs there too. A modpack
-    server is several hundred megabytes of libraries, and none of it should make a
-    round trip through the app.
+    Does the same as DownloadManager does locally, but both the downloads and the installer
+    run on the host. A modpack server has several hundred megabytes of libraries, which should
+    not pass through this app.
     """
 
     def __init__(self, host: SshHost) -> None:
@@ -47,7 +46,7 @@ class RemoteLoaderInstaller:
     def install_server_jar(
         self, mc_version: str, server_dir: str, progress: ProgressFn | None = None
     ) -> None:
-        """Fabric needs the vanilla server.jar beside it; Forge and NeoForge fetch their own."""
+        """Fabric needs the vanilla server.jar next to it. Forge and NeoForge download their own."""
         from niksnaks_hosting.shared.backend.download_manager import DownloadManager
 
         dest = self.host.path(server_dir) / "server.jar"
@@ -105,9 +104,8 @@ class RemoteLoaderInstaller:
 
             if progress:
                 progress(0.45, _("Installing {} on {}").format(name, self.host.name))
-            # A path stops being POSIX the moment it enters a command line: on a Windows
-            # host the installer would otherwise be handed /C:/Users/... , which Java
-            # reads as a folder called C: at the root of the drive.
+            # A command line needs the host's own path format. Java on Windows would read
+            # /C:/Users/... as a folder called C: at the root of the drive.
             result = self.host.run(
                 [java_path, "-jar", self.host.to_native(installer), "--installServer"],
                 timeout=INSTALL_TIMEOUT,
@@ -168,7 +166,7 @@ class RemoteLoaderInstaller:
             installer.unlink(missing_ok=True)
         except Exception:
             pass
-        # Forge-family installers drop a log beside themselves.
+        # Forge and NeoForge installers leave a log file behind.
         for pattern in ("*installer*.jar.log", "installer.jar.log"):
             try:
                 for leftover in root.glob(pattern):
@@ -191,7 +189,7 @@ class RemoteLoaderInstaller:
 
 
 def _describe_failure(result) -> str:
-    """Installers that fail silently still have to say something useful."""
+    """Installers can fail without printing anything, so there must be a message for that."""
     text = result.output.strip()
     if text:
         return text[-600:]
@@ -199,7 +197,7 @@ def _describe_failure(result) -> str:
 
 
 class BedrockSwapError(SshError):
-    """The new Bedrock files were not all put in place on a host, and the old ones may not all be back."""
+    """Not all new Bedrock files could be put in place on a host, and the old ones may not all be back."""
 
 
 def install_remote_bedrock(
@@ -209,16 +207,14 @@ def install_remote_bedrock(
     progress: ProgressFn | None = None,
     keep_existing_config: bool = False,
 ) -> None:
-    """Put a Bedrock server on a host. No Java, no loader -- one zip and a binary.
+    """Install a Bedrock server on a host. It needs one zip, no Java and no loader.
 
-    The zip is fetched by the host, like everything else here: it is a few hundred
-    megabytes, and there is no reason for it to travel to this machine first. Which zip
-    depends on the host's own platform, not this one's, which is why the caller has to
-    have asked BedrockManager for that platform's build.
+    The host downloads the zip of a few hundred megabytes itself. Which zip depends on the
+    host's platform, so the caller must have asked BedrockManager for that build.
 
-    The host unpacks it in a folder of its own and only then moves the files in, so the
-    server is left as it was when that fails, unless the undo fails too, which raises
-    BedrockSwapError. With *keep_existing_config* the server's settings and allow-lists stay.
+    The host unpacks it in a separate folder and then moves the files in. If that fails, the
+    server stays as it was. If the undo fails too, this raises BedrockSwapError. With
+    *keep_existing_config* the server's settings and allow lists stay.
     """
     from niksnaks_hosting.shared.backend.bedrock_manager import BEDROCK_PRESERVED_FILES, BEDROCK_USER_AGENT
 
@@ -234,8 +230,8 @@ def install_remote_bedrock(
         archive = str(work / "bedrock-server.zip")
         if progress:
             progress(0.0, _("Downloading Bedrock {} on {}").format(option.version, host.name))
-        # Mojang's download refuses a request with no user agent, and a plain curl one is
-        # exactly the shape it refuses.
+        # Mojang's download refuses requests without a browser user agent, which includes
+        # plain curl.
         host.fetch_url(
             option.url,
             archive,
@@ -294,7 +290,7 @@ def install_remote_bedrock(
 
 
 def _sweep_unfinished_installs(host: SshHost, root) -> None:
-    """Delete what earlier installs left behind, unless it holds old files a failed one could not put back."""
+    """Delete the work folders of earlier installs, unless they hold old files that could not be put back."""
     with contextlib.suppress(Exception):
         for item in root.iterdir():
             if item.name.startswith(HOST_INSTALL_PREFIX) and not (item / "old").exists():
@@ -310,7 +306,7 @@ def install_remote_server(
     java_version: int,
     progress: ProgressFn | None = None,
 ) -> str:
-    """Everything a fresh remote server needs: a runtime, then the loader. Returns the java path."""
+    """Install what a new remote server needs: Java, then the loader. Returns the java path."""
     from niksnaks_hosting.shared.remote.remote_java import RemoteJavaManager
 
     java = RemoteJavaManager(host).ensure_java(

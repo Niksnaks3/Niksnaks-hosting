@@ -6,15 +6,15 @@
 
 ### Host your own Minecraft server. No command line required.
 
-A desktop app that creates, runs and looks after Minecraft servers — Java or Bedrock, on
-this computer or on another one — and can hand them out to friends through a web panel.
+A desktop app that creates and runs Minecraft servers. It supports Java and Bedrock, on this
+computer or on another one. Friends can control the servers you share through a web panel.
 
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-1.7.1-brightgreen.svg)](https://github.com/Niksnaks3/Niksnaks-hosting/releases)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg)](#-installation)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg)](#installation)
 [![Python](https://img.shields.io/badge/python-3.13%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![GTK4](https://img.shields.io/badge/GTK-4%20%2F%20libadwaita-4A86CF.svg?logo=gnome&logoColor=white)](https://gtk.org/)
-[![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-D97757.svg)](#-development)
+[![Built with Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-D97757.svg)](#development)
 
 </div>
 
@@ -24,12 +24,13 @@ this computer or on another one — and can hand them out to friends through a w
 
 Running a Minecraft server by hand means finding the right server `.jar`, installing a
 matching Java, editing config files and remembering which port you used. Niksnaks-Hosting
-does that behind a native GNOME-style window, then keeps going once the server is up: a
-live console, mod browsers, a properties editor, backups, performance graphs, Playit
-tunnels, and — if you want to run it like a small hosting company — a browser panel for
-the people you share servers with.
+does that for you in a GNOME-style window.
 
-## 📸 Screenshots
+For a running server it has a live console, mod browsers, a properties editor, backups,
+performance graphs and Playit tunnels. People you share a server with can use the web panel
+in their browser.
+
+## Screenshots
 
 <div align="center">
 
@@ -43,66 +44,68 @@ the people you share servers with.
 
 </div>
 
-## 🚀 Features
+## Features
 
 ### Creating a server
 
-- **One-click setup** — the app downloads the server files and a matching Java runtime.
-- **Java or Bedrock** — Bedrock uses Mojang's Bedrock Dedicated Server and gets the same
-  console, backups, allow list and properties editor, tuned to Bedrock's settings.
-- **Any version, any loader** — pick a Minecraft version, then a **Fabric**, **Forge** or
-  **NeoForge** build published for it (the recommended one is preselected).
-- **Ports that don't collide** — every server gets its own port; the app suggests the next
-  free one and warns before two servers clash.
-- **Performance mods** with one switch at creation time.
-- **Start from a backup** — build a new server out of a full backup, which doubles as cloning.
-- **Run it on another machine** over SSH — see [Servers on other machines](#-servers-on-other-machines).
+- **One-click setup.** The app downloads the server files and a matching Java runtime.
+- **Java or Bedrock.** Bedrock uses Mojang's Bedrock Dedicated Server. It has the same
+  console, backups, allow list and properties editor, with Bedrock's own settings.
+- **Any version and loader.** Pick a Minecraft version, then a **Fabric**, **Forge** or
+  **NeoForge** build published for it. The recommended build is selected for you.
+- **Separate ports.** The app suggests the next free port for each server and warns when two
+  servers use the same one.
+- **Performance mods.** One switch installs them when you create the server.
+- **Start from a backup.** Build a new server from a full backup. You can also use this to
+  copy a server.
+- **Another machine.** Run the server on another computer over SSH. See
+  [Servers on other machines](#servers-on-other-machines).
 
 ### Mods, modpacks and worlds
 
-- **Modrinth browser** — search, filter and install mods, modpacks and datapacks, with
-  required dependencies resolved for you.
-- **CurseForge modpacks** — Fabric, Forge and NeoForge packs in one click, preferring the
-  author's server pack when there is one. A pack never lands on the wrong loader: the app
-  asks first and switches the server only if you say so.
-- **One-click updates** — check every installed mod, modpack and datapack for newer builds
-  and apply them together.
-- **Worlds** — import existing worlds, browse world files, read the seed.
-- **Mod helpers** — Geyser, Floodgate and Simple Voice Chat are configured automatically
-  when installed.
-- Long installs and restores show a real progress bar with per-file detail.
+- **Modrinth browser.** Search, filter and install mods, modpacks and datapacks. The app also
+  installs the dependencies they need.
+- **CurseForge modpacks.** Install Fabric, Forge and NeoForge packs with one click. The app
+  uses the author's server pack when there is one. If a pack needs another loader, the app
+  asks before it switches the server.
+- **Updates.** Check every installed mod, modpack and datapack for newer builds and install
+  them together.
+- **Worlds.** Import existing worlds, browse world files and read the seed.
+- **Mod setup.** The app configures Geyser, Floodgate and Simple Voice Chat when you install
+  them.
+- **Progress.** Long installs and restores show a progress bar with the current file.
 
 ### Running and sharing
 
 - **Live console** with command input.
-- **Performance** — CPU, memory, TPS and uptime.
-- **Properties editor** — `server.properties` as a form; comments and unknown keys survive.
-- **Players** — whitelist and ban list (Bedrock's allow list included).
-- **Backups** — world-only or full-server, restore from any of them, optional clean-up of
-  backups older than 30 days.
-- **Daily restart and backup** — per server, in Properties → Daily Schedule: pick a time,
-  a daily restart and a world or full backup. Runs while the app is open.
-- **Playit.gg tunnels** — share the server without touching your router.
-- **Web panel** — a browser control panel hosted by the app itself; see
-  [Web panel](#-web-panel).
-- **Per-server Java** — pick a Java version and set JVM arguments.
-- **Server icons**, **keyboard shortcuts** (listed in the in-app dialog), and
-  **translations** (English and Polish so far; more welcome).
+- **Performance.** CPU, memory, TPS and uptime.
+- **Properties editor.** Edit `server.properties` as a form. Comments and unknown keys stay
+  in the file.
+- **Players.** Manage the whitelist and ban list, or the allow list on Bedrock.
+- **Backups.** Back up the world or the whole server, and restore either one. The app can
+  delete backups older than 30 days.
+- **Daily restart and backup.** In Properties, under Daily Schedule, set a time for each
+  server with a daily restart and a world or full backup. This runs while the app is open.
+- **Playit.gg tunnels.** Share the server without changing your router.
+- **Web panel.** Control servers from a browser. See [Web panel](#web-panel).
+- **Java per server.** Pick a Java version and set JVM arguments.
+- **Server icons** and **keyboard shortcuts**. The app has a dialog that lists the shortcuts.
+- **Translations.** English and Polish so far. More are welcome.
 
-### Quitting, resetting, and where things live
+### Quitting, resetting and data
 
-- **Safe quit** — closing the app stops every server running on *this* computer, waits
-  for each world to finish saving, and takes the auto backup first. Servers on other
-  machines are left running.
-- **Reset** (Preferences → Reset) puts the install back to day one: every local server
-  with its world, mods and backups, plus settings, Java runtimes and cache. Servers on SSH
-  hosts are untouched — the app only stops tracking them — and the app's login key is
-  taken back from each host it can still reach.
-- Everything the app owns lives in one data folder: `~/.local/share/niksnaks-hosting` on
-  Linux (the Flatpak keeps it inside its own `~/.var/app/…` sandbox) and
-  `%LOCALAPPDATA%\Niksnaks-Hosting` on Windows.
+- **Safe quit.** Closing the app stops every server on *this* computer and waits for each
+  world to be saved. If auto backup is on, it then backs up the worlds. Servers on other
+  machines keep running.
+- **Reset.** In Preferences, under Reset, you can return the app to a new install. This
+  deletes every local server with its world, mods and backups, and also the settings, Java
+  runtimes and cache. Servers on SSH hosts are not deleted. The app only stops tracking them
+  and removes its login key from each host it can reach.
+- **Data folder.** Everything the app stores is in one folder. On Linux that is
+  `~/.local/share/niksnaks-hosting`, or inside `~/.var/app/` for the Flatpak. On Windows it is
+  `%LOCALAPPDATA%\Niksnaks-Hosting`.
 
-## 📦 Installation
+## Installation
 
 ### Windows
 
@@ -113,9 +116,8 @@ From then on the app checks for new versions itself and offers to install them.
 <details>
 <summary>Building the Windows installer yourself</summary>
 
-Windows builds are frozen with **PyInstaller** and packaged with **Inno Setup 6**. GTK4,
-libadwaita and PyGObject must come from the same Python environment; the **MSYS2 UCRT64**
-shell is the supported one.
+Windows builds use **PyInstaller** and **Inno Setup 6**. GTK4, libadwaita and PyGObject must
+come from the same Python environment. Only the **MSYS2 UCRT64** shell is supported.
 
 ```bash
 ./packaging/windows/build.sh    # installer lands in dist/
@@ -123,7 +125,7 @@ shell is the supported one.
 
 </details>
 
-### Linux — Flatpak (recommended)
+### Linux: Flatpak (recommended)
 
 Download `Niksnaks-Hosting-<version>.flatpak` from the
 [Releases page](https://github.com/Niksnaks3/Niksnaks-hosting/releases) and install it:
@@ -132,10 +134,9 @@ Download `Niksnaks-Hosting-<version>.flatpak` from the
 flatpak install --user Niksnaks-Hosting-*.flatpak
 ```
 
-It updates like any other Flatpak — `flatpak update`, GNOME Software, or the **Update**
-button the app shows when a new version is out. A copy installed from a bundle made
-before updates were added cannot update itself; install the new bundle once with
-`--reinstall`.
+It updates like any other Flatpak, through `flatpak update`, GNOME Software or the **Update**
+button in the app. A copy from a bundle made before updates were added cannot update itself.
+Install the new bundle once with `--reinstall`.
 
 To build a bundle yourself:
 
@@ -149,7 +150,7 @@ flatpak install --user dist/Niksnaks-Hosting-*.flatpak
 Flatpak in place.
 
 <details>
-<summary>Linux — build from source with Meson</summary>
+<summary>Linux: build from source with Meson</summary>
 
 ```bash
 meson setup build
@@ -177,95 +178,94 @@ python niksnaks_hosting.py
 | **Java** | downloaded and managed by the app, per server |
 
 > [!NOTE]
-> On Windows, use the Python that has GTK4, libadwaita and PyGObject — the MSYS2 UCRT64
-> environment. Frozen builds find their bundled GTK runtime on their own.
+> On Windows, use the Python from the MSYS2 UCRT64 environment, which has GTK4, libadwaita and
+> PyGObject. The installed app has its own GTK runtime.
 
-## 🎮 Getting started
+## Getting started
 
 1. Open **Niksnaks-Hosting** and click **Create Server**.
 2. Choose **Java** or **Bedrock**, then a Minecraft version and loader.
 3. Accept the port the app suggests, or pick your own.
 4. Press **Create**. The app downloads everything and tells you when the server is ready.
 
-From there: install mods, open the **Connect** view for the address to give friends (or a
-Playit tunnel), watch the console, edit properties, take backups.
+You can then install mods, edit properties, use the console and make backups. The **Connect**
+view shows the address to give to friends, and can set up a Playit tunnel.
 
 > [!TIP]
-> **Bedrock is not Java.** Bedrock servers run Mojang's native Bedrock Dedicated Server:
-> no loader, no heap size, no Modrinth mods, and the app hides those options. Bedrock
-> players connect over **UDP** on the server's port (19132 by default) plus the next port
-> up for IPv6. The **Connect** view spells out the exact address.
+> **Bedrock is not Java.** Bedrock servers run Mojang's native Bedrock Dedicated Server. They
+> have no loader, no heap size and no Modrinth mods, so the app hides those options. Bedrock
+> players connect over **UDP** on the server's port, 19132 by default. IPv6 uses the next port
+> up. The **Connect** view shows the exact address.
 
-## 🖥 Servers on other machines
+## Servers on other machines
 
-Add a computer over SSH — Windows or Linux — from the create-server wizard, give its
-password once, and the app installs its own key so it never asks again. From then on:
+You can add a Windows or Linux computer over SSH from the create-server wizard. You enter its
+password once. The app then installs its own key and does not ask again.
 
-- The app installs Java and the loader on the host and runs the server there — as a
-  systemd user service on Linux or a Scheduled Task on Windows — and streams its console
-  back. Closing the app here never stops a server over there.
-- If Niksnaks-Hosting is already installed on that machine, the app asks it which servers
-  it runs and offers to **adopt** them. A server created from here is written into the
-  host's own server list, so it shows up in the app on that machine too, and renames,
-  icons and deletions follow in both directions.
-- Either end can drive a server: a server folder carries its own console, so whichever
-  copy of the app started it, the other one still sees it running, reads its log, sends
-  commands and can stop it.
-- Removing a host drops its servers from the local list without touching the machine;
-  **Clear all hosts** does the same for every host and revokes the login key where it can.
+- The app installs Java and the loader on the host and runs the server there. It uses a
+  systemd user service on Linux and a Scheduled Task on Windows. The console is shown in the
+  app. Closing the app does not stop a server on another machine.
+- If Niksnaks-Hosting is already installed on that machine, the app offers to **adopt** the
+  servers it manages.
+- A server you create from here is also added to the server list of the app on the host. When
+  you rename it, change its icon or delete it, the other app follows, and the other way round.
+- Both apps can control a server, whichever one started it. The console is in the server's
+  folder, so both can read the log, send commands and stop the server.
+- Removing a host removes its servers from the local list and does not change the servers on
+  that machine. **Clear all hosts** does this for every host. Both also remove the login key
+  where the machine can be reached.
 
-## 🌐 Web panel
+## Web panel
 
-Open the main menu (☰) → **Web panel…** and switch on **Host the web panel**. The app
-listens on the port you choose (8080 by default) and shows the address other machines on
-your network can open, with a copy button. In the same dialog, add a login for each person
-and tick the servers they may control; an **Administrator** sees all of them.
+Open the main menu (☰), choose **Web panel…** and turn on **Host the web panel**. The app
+listens on the port you choose, 8080 by default. It shows the address for other machines on
+your network, with a copy button. In the same dialog you add a login for each person and tick
+the servers they may control. An **Administrator** sees all of them.
 
-The site is laid out like a classic hosting panel (in the spirit of Crafty Controller),
-drawn in the app's own colours:
+The layout follows [Crafty Controller](https://gitlab.com/crafty-controller/crafty-4), in the
+app's own colours:
 
-- **Dashboard** — the host's CPU and memory, how many servers are online, how many players
-  are on, and an *All servers* table with start/stop/restart buttons, live CPU and memory
-  bars, players, port, version and status.
-- **Server page** — a details card (status, started, uptime, CPU, memory, players, TPS,
-  version, loader, port, memory limit) and four tabs:
-  - **Terminal** — the live console with coloured log levels, a command box with ↑/↓
-    history, Start/Restart/Stop, and a *Jump to latest* button when you've scrolled up.
-  - **Metrics** — tiles plus two minutes of CPU, memory, TPS and player graphs.
-  - **Mods** — the installed list, removal with dependency clean-up, and Modrinth search
-    and install, filtered to the server's Minecraft version and loader.
-  - **Settings** — its picture (the one shown in the app and in Minecraft's server
-    list) and its message of the day. Administrators also get the version updater —
-    pick a newer Minecraft version and loader build, and the app makes a full backup,
-    reinstalls the server and moves mods that no longer fit aside, exactly as the app's
-    own updater does — as well as the server's memory, a world or full backup button,
-    and the daily restart and backup schedule.
+- **Dashboard.** The host's CPU and memory, the number of servers and players online, and a
+  table of all servers. Each row has start, stop and restart buttons, CPU and memory bars,
+  players, port, version and status.
+- **Server page.** A card with details such as status, uptime, TPS, version, port and memory
+  limit, and four tabs:
+  - **Terminal.** The live console with coloured log levels and a command box. The up and
+    down keys go through earlier commands.
+  - **Metrics.** Current figures, and graphs of the last two minutes for CPU, memory, TPS and
+    players.
+  - **Mods.** The installed mods, and Modrinth search filtered to the server's Minecraft
+    version and loader. Removing a mod also removes dependencies that nothing else needs.
+  - **Settings.** The server's picture and its message of the day. Administrators can also
+    change the memory, make a world or full backup, set the daily schedule and update the
+    server. An update makes a full backup, reinstalls the server and moves mods that do not
+    fit aside, as the updater in the app does.
 
-A Bedrock server gets the same Settings tab: its picture, its server name (Bedrock's
-version of the message of the day) and an updater that installs Mojang's newer Bedrock
-build while keeping worlds, server.properties and the allow list. Only the Mods tab is
-hidden for it. A Java server on another machine can have its picture and message of the
-day changed from the panel, but not its version: that install would run on the wrong
-computer, so the panel says so instead. A Bedrock server on another machine can be
-updated, since that host downloads its own build, but no backup is made first.
+Some servers have fewer options:
 
-After the app is updated, an open panel tab reloads itself the next time it talks to the
-app, so nobody is left on the old page.
+- **Bedrock.** There is no Mods tab. The message of the day is the server name. The updater
+  installs Mojang's newer build and keeps worlds, server.properties and the allow list.
+- **Java on another machine.** You can change the picture and the message of the day, but not
+  the version, because the install would run on the wrong computer.
+- **Bedrock on another machine.** You can update it, because the host downloads its own
+  build. No backup is made first.
+- **Any server on another machine.** CPU, memory and uptime are not available.
 
-Starting a server from the panel goes through the same checks as the app's Start button.
-For a server on another machine, CPU, memory and uptime are not available; the rest is.
-The page follows the browser's light or dark preference and works on phones. The panel
-runs inside the app, so it is up while the app is — including with the window closed into
-the background — and stops when you quit.
+Starting a server from the panel does the same checks as the Start button in the app. The page
+follows the browser's light or dark setting and works on phones. After an update of the app, an
+open page reloads the next time it contacts the app.
+
+The panel runs inside the app. It keeps running when the window is closed to the background,
+and stops when you quit.
 
 > [!IMPORTANT]
-> The panel speaks plain HTTP and is meant for your own network. Before exposing it to the
-> internet, put a reverse proxy with HTTPS in front (Caddy or nginx are a few lines each)
-> and forward only that. Anyone you give a server to can run any console command on it, so
-> treat a login like a key. Logins are stored hashed in `web_users.json` in the data folder.
+> The panel uses plain HTTP and is meant for your own network. Before you open it to the
+> internet, put a reverse proxy with HTTPS in front, such as Caddy or nginx, and forward only
+> that. Anyone with access to a server can run any console command on it, so only give logins
+> to people you trust. Logins are stored hashed in `web_users.json` in the data folder.
 > Windows may ask to allow the app through the firewall the first time it starts.
 
-## 🛠 Development
+## Development
 
 **Ruff** (line length 120, `py313`) checks the code. The tests of `gtk_ui/` need a display and are
 skipped without one:
@@ -286,9 +286,9 @@ Pushing a tag builds both versions on GitHub Actions
 Windows installer and the Flatpak bundle, and updates the Flatpak repo on GitHub Pages
 that installed copies update from.
 
-The download page in [`website/`](website) is served from the same Pages site at
-<https://niksnaks3.github.io/Niksnaks-hosting/>. It reads the latest release from GitHub,
-so it never needs editing for a new version. Changes to it go live through
+The download page in [`website/`](website) is on the same Pages site, at
+<https://niksnaks3.github.io/Niksnaks-hosting/>. It reads the latest release from GitHub, so
+a new version needs no change there. Changes to the page go live through
 [`website.yml`](.github/workflows/website.yml), which leaves the Flatpak repo in `repo/` alone.
 
 1. Raise the version in all four places:
@@ -306,11 +306,11 @@ so it never needs editing for a new version. Changes to it go live through
 
 One-time setup:
 
-- **GitHub Pages** — after the first release has run, go to *Settings → Pages* and
+- **GitHub Pages.** After the first release has run, go to *Settings*, then *Pages*, and
   publish from the `gh-pages` branch, folder `/ (root)`.
-  Never delete that branch: GitHub then turns Pages off, and installed Flatpaks can no
+  Never delete that branch. GitHub then turns Pages off, and installed Flatpaks can no
   longer update. The release build stops when the repo does not come online.
-- **Signing (required)** — create a GPG key without a passphrase and save its private
+- **Signing (required).** Create a GPG key without a passphrase and save its private
   key as the repository secret `FLATPAK_GPG_PRIVATE_KEY`. The release build stops
   without it, because the app's Update button only installs signed Flatpak updates:
 
@@ -350,38 +350,32 @@ meson.build                # Build definition
 ### Built with the help of Claude Code
 
 Parts of this project were developed with [**Claude Code**](https://claude.com/claude-code),
-Anthropic's agentic coding tool, used as a pair-programming assistant for implementing
-features and profiling hot paths. Every change was
-reviewed and tested before landing.
+Anthropic's coding tool. It was used to write features and to find slow code. Every change was
+reviewed and tested before it was merged.
 
-## 🌍 Translations
+## Translations
 
 Strings are marked with `_("...")` and go through Python's standard `gettext`. To add or
 update a language, generate the `.pot`, create or update a `.po`, add the locale to
-`po/LINGUAS` and send it along — the steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
+`po/LINGUAS` and submit it. The steps are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## 🤝 Contributing
+## Contributing
 
 Bug reports, translations and patches are all welcome. Please read
 [CONTRIBUTING.md](CONTRIBUTING.md) first.
 
-## 📄 License
+## License
 
 Free software under **GPL-3.0-or-later**. See [LICENSE](LICENSE).
 
-## 💙 Acknowledgements
+## Acknowledgements
 
 Developed by **[niksnaks3](https://github.com/Niksnaks3)**.
 
 Thanks to [Modrinth](https://modrinth.com), [CurseForge](https://www.curseforge.com) and
-[Playit.gg](https://playit.gg), whose APIs make key features possible, to
-[Crafty Controller](https://gitlab.com/crafty-controller/crafty-4) for the panel layout
-the web panel takes after, and to the GTK and GNOME projects for the toolkit.
+[Playit.gg](https://playit.gg) for their APIs, to
+[Crafty Controller](https://gitlab.com/crafty-controller/crafty-4) for the layout that the web
+panel follows, and to the GTK and GNOME projects for the toolkit.
 
 Minecraft is a trademark of Mojang Studios. This project is not affiliated with or endorsed
 by Mojang Studios or Microsoft.
-
-<div align="center">
-<br />
-<sub>Built for people who just want to play with their friends.</sub>
-</div>

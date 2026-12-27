@@ -153,12 +153,8 @@ msgid "Auto backup skipped: {}"
 msgstr "Automatyczna kopia pominięta: {}"
 
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:23
-msgid ""
-"A modern application for creating, running, and managing Fabric Minecraft "
-"servers with ease."
-msgstr ""
-"Nowoczesna aplikacja do tworzenia, uruchamiania i zarządzania serwerami "
-"Fabric dla Minecraft z łatwością."
+msgid "Create, run and manage Minecraft servers."
+msgstr "Twórz i uruchamiaj serwery Minecraft oraz zarządzaj nimi."
 
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:28
 msgid "Acknowledgements"
@@ -355,14 +351,14 @@ msgstr "Java {} ✓ Dostępna"
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:346
 #: niksnaks_hosting/gtk_ui/views/properties_view.py:392
 #, python-brace-format
-msgid "Java {} needed - system Java {} can be used"
-msgstr "Wymagana Java {}, systemowa Java {} może zostać użyta"
+msgid "Java {} needed. System Java {} can be used."
+msgstr "Wymagana Java {}. Można użyć systemowej Javy {}."
 
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:350
 #: niksnaks_hosting/gtk_ui/views/properties_view.py:395
 #, python-brace-format
-msgid "Java {} needed - will be downloaded automatically"
-msgstr "Wymagana Java {} zostanie pobrana automatycznie"
+msgid "Java {} needed. It is downloaded automatically."
+msgstr "Wymagana Java {}. Zostanie pobrana automatycznie."
 
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:366
 #: niksnaks_hosting/gtk_ui/dialogs/icon_picker.py:107
@@ -1674,10 +1670,10 @@ msgstr "Przywrócić kopię zapasową?"
 #: niksnaks_hosting/gtk_ui/views/files/mixins/backups_mixin.py:265
 #, python-brace-format
 msgid ""
-"Restore “{}”?\n"
+"Restore \"{}\"?\n"
 "\n"
 msgstr ""
-"Przywrócić “{}”?\n"
+"Przywrócić \"{}\"?\n"
 "\n"
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/backups_mixin.py:268
@@ -2026,8 +2022,8 @@ msgstr "Usunąć moda?"
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/mods_mixin.py:1345
 #, python-brace-format
-msgid "Remove “{}”?"
-msgstr "Usunąć „{}”?"
+msgid "Remove \"{}\"?"
+msgstr "Usunąć \"{}\"?"
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/players_mixin.py:39
 msgid "Manage Players"
@@ -2204,7 +2200,7 @@ msgstr "Usunąć wymiar?"
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/worlds_mixin.py:329
 #, python-brace-format
-msgid "Delete dimension “{}”? This cannot be undone."
+msgid "Delete dimension \"{}\"? This cannot be undone."
 msgstr "Usunąć wymiar \"{}\"? Tej operacji nie można cofnąć."
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/worlds_mixin.py:340
@@ -2803,12 +2799,8 @@ msgid "Welcome to Niksnaks-Hosting"
 msgstr "Witaj w Niksnaks-Hosting"
 
 #: niksnaks_hosting/gtk_ui/views/welcome_view.py:66
-msgid ""
-"Create and manage your Fabric Minecraft servers\n"
-"with an easy-to-use interface."
-msgstr ""
-"Twórz i zarządzaj serwerami Fabric Minecraft\n"
-"za pomocą łatwego w użyciu interfejsu."
+msgid "Create and manage Minecraft servers."
+msgstr "Twórz serwery Minecraft i zarządzaj nimi."
 
 #: niksnaks_hosting/shared/backend/download_manager.py:98
 msgid "Using cached installer"

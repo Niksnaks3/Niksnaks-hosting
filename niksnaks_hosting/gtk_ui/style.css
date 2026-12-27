@@ -1,7 +1,7 @@
-/* Brand colours. The accent is the logo's deep green; libadwaita derives a readable
-   --accent-color for accent text from it. The dark greys live in style-dark.css, which
-   the application loads only while libadwaita is dark: a prefers-color-scheme media query
-   here does not follow libadwaita's own dark mode on every platform. */
+/* Brand colours. The accent is the logo's deep green. libadwaita works out a readable
+   --accent-color for accent text from it. The dark greys are in style-dark.css, which the
+   application loads only while libadwaita is dark. A prefers-color-scheme media query does
+   not follow libadwaita's own dark mode on every platform. */
 :root {
     --accent-bg-color: #03362c;
     --accent-fg-color: #ffffff;

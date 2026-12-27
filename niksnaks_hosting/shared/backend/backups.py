@@ -55,8 +55,8 @@ FULL_BACKUP_PREFIXES = ("niksnaks-hosting-full-backup-", "hosty-full-backup-")
 FULL_BACKUP_NAME_RE = r"^(?:niksnaks-hosting|hosty)-full-backup-(.+)-\d{8}-\d{6}(?:-\d+)?\.zip$"
 BACKUP_KINDS = (WORLD_BACKUP_PREFIXES, AUTO_BACKUP_PREFIXES, FULL_BACKUP_PREFIXES)
 BACKUP_MAX_AGE_DAYS = 30
-# Kept whatever their age: after a month without backups, the age rule alone would
-# leave only the newest one, and nothing to go back to if that one is bad.
+# Kept at any age. After a month without backups, the age rule alone would leave only the
+# newest one, and nothing else if that one is bad.
 BACKUPS_KEPT_PER_KIND = 3
 
 _backup_name_lock = threading.Lock()
@@ -91,7 +91,7 @@ def backup_game_version(zip_path: Path) -> str:
 
 
 def staged_game_version(staged: Path) -> str:
-    """The version an unpacked server says it is, for a backup whose file name does not."""
+    """The version an unpacked server says it is, for a backup whose file name does not say."""
     jars = [staged / "server.jar", *staged.glob("libraries/net/minecraft/server/*/server-*.jar")]
     for jar in jars:
         try:
@@ -106,10 +106,10 @@ def list_full_backups(servers: Iterable[ServerInfo]) -> list[FullBackupOption]:
     options: list[FullBackupOption] = []
 
     for info in servers:
-        # Only this computer's. A backup on another machine cannot be unpacked into a
-        # new server anyway -- create_server_from_backup reads the archive with
-        # zipfile, off this disk -- and looking for one is an SSH round trip per
-        # server, from a dialog's constructor, that raises when the machine is asleep.
+        # Only this computer's. create_server_from_backup reads the archive with zipfile from
+        # this disk, so a backup on a host cannot be used. Looking for one costs an SSH round
+        # trip per server while a dialog is being built, and raises when the host is
+        # unreachable.
         if info.is_remote:
             continue
         for dir_name in BACKUP_DIR_NAMES:
@@ -145,7 +145,7 @@ def list_full_backups(servers: Iterable[ServerInfo]) -> list[FullBackupOption]:
 
 
 def peek_backup_edition(archive: Path) -> str:
-    """Read a backup's archive index to see which edition it holds, without extracting."""
+    """Read a backup's archive index to see which edition it holds, without extracting it."""
     try:
         with zipfile.ZipFile(archive, "r") as zf:
             names = zf.namelist()
@@ -157,10 +157,10 @@ def peek_backup_edition(archive: Path) -> str:
 
 
 def detect_backup_layout(staged: Path, source: ServerInfo | None) -> tuple[str, str]:
-    """Work out (edition, loader) from the files a backup actually contains.
+    """Work out (edition, loader) from the files in a backup.
 
-    The archive is the only reliable witness for a backup browsed off disk; a
-    backup taken from a known server just confirms what that server already says.
+    A backup picked from disk has no server record, so the archive is the only source. For a
+    backup of a known server this confirms what the server already says.
     """
     from niksnaks_hosting.shared.backend.loader_launch import is_loader_installed
 
@@ -193,8 +193,8 @@ def back_up_world(info: ServerInfo, auto: bool = False, progress_callback=None) 
             progress_callback(done / total, _("Backing up world... {}/{}").format(done, total))
 
     try:
-        # Listing first costs a second walk but is what turns the zip loop into a
-        # fraction; without it a backup taken while the app is quitting looks hung.
+        # Listing the files first costs a second walk, but gives the total that the progress
+        # bar needs. Without progress, a backup taken at quit looks like a hang.
         files = [item for item in worlds[0].rglob("*") if item.is_file()]
         backup_path = _write_backup(root / BACKUPS_DIR, name, root, files, on_file)
     except Exception as e:
@@ -222,10 +222,10 @@ def back_up_everything(info: ServerInfo) -> tuple[bool, str]:
 
 
 def _write_backup(backups_dir: Path, name: str, root: Path, files: list[Path], on_file=None) -> Path:
-    """Zip *files* into backups_dir as <name>.zip, a name that only appears once the zip is complete."""
+    """Zip *files* into backups_dir as <name>.zip. The name only appears once the zip is complete."""
     backups_dir.mkdir(parents=True, exist_ok=True)
     part = backups_dir / f".{name}-{uuid.uuid4().hex}.part"
-    # Journaled so that one cut off by a quit is deleted at the next launch.
+    # Journaled, so a backup that a quit cut short is deleted at the next launch.
     register_pending_deletion(part)
     try:
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -269,15 +269,14 @@ def delete_old_backups(info: ServerInfo) -> None:
 
 
 def restore(info: ServerInfo, zip_path: Path, report: Report) -> None:
-    """Put a backup back on disk, reporting (fraction, message) as it goes. Raises when it fails."""
+    """Restore a backup, reporting (fraction, message) on the way. Raises when it fails."""
     unpack = _restore_on_host if info.is_remote else _restore_here
     unpack(info, zip_path, is_full_backup(zip_path), report)
 
 
 def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Report) -> None:
-    """
-    The work splits into reading the archive out to a staging folder and copying that
-    into the server, and both halves are slow enough to be worth showing separately.
+    """The archive is unpacked to a staging folder and then copied into the server. Both steps
+    are slow, so each gets its own part of the progress.
     """
     root = info.server_dir
     with scratch_dir("niksnaks-hosting-restore-") as td:
@@ -293,8 +292,8 @@ def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Repor
             ),
         )
 
-        # Copying is the other half of the work, so it needs its own file count
-        # to divide by. The tree was just written, so this walk is cheap.
+        # Copying needs its own file count for its fraction. The tree was just written, so
+        # this walk is quick.
         copy_total = 0
         copied = 0
 
@@ -311,8 +310,8 @@ def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Repor
             for item in root.iterdir():
                 if item.name in BACKUP_DIR_NAMES:
                     continue
-                # Anything that survives here ends up mixed into the restored
-                # server, so locked and read-only files must go too.
+                # Anything left here would be mixed into the restored server, so locked and
+                # read-only files must go too.
                 robust_rmtree(item)
 
             copy_total = count_files(tmp_root)
@@ -328,11 +327,9 @@ def _restore_here(info: ServerInfo, zip_path: Path, is_full: bool, report: Repor
             bedrock = is_bedrock(info.edition)
             container = root / BEDROCK_WORLDS_DIR if bedrock else root
             container.mkdir(parents=True, exist_ok=True)
-            # The backup goes back as the world server.properties names, whatever
-            # its folder was called when it was taken, so that it is the one the
-            # server loads. That folder is all that is cleared: a world backup
-            # holds one world and nothing else, so whatever else got deleted here
-            # would be gone for good.
+            # The backup is restored as the world that server.properties names, whatever its
+            # folder was called, so the server loads it. Only that folder is cleared. A world
+            # backup holds one world, so anything else deleted here could not be brought back.
             dst = container / configured_level_name(root)
 
             copy_total = count_files(backed_up)

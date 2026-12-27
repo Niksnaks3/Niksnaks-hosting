@@ -46,12 +46,11 @@ class PreferencesManager:
             json.dump(self._settings, f, indent=2)
 
     def reset_to_defaults(self) -> None:
-        """Forget every setting, in memory as well as on disk.
+        """Reset every setting, in memory and on disk.
 
-        The file alone is not enough: this object outlives a reset by however long the
-        app takes to close, and one stray setter in that window would write the old
-        values straight back out. Putting the defaults in first means the worst a
-        straggler can do is save a fresh install's settings.
+        This object still exists after a reset until the app has closed, and any setter called
+        in that time saves everything it holds. So the defaults go in first, and such a save
+        writes the settings of a fresh install.
         """
         self._settings = dict(DEFAULT_SETTINGS)
         try:
@@ -126,7 +125,7 @@ class PreferencesManager:
 
     @property
     def curseforge_api_key(self) -> str:
-        """Optional. Without one the app reads CurseForge through a public mirror."""
+        """Optional. Without a key the app reads CurseForge through a public mirror."""
         return str(self._settings.get("curseforge_api_key", "") or "").strip()
 
     @curseforge_api_key.setter

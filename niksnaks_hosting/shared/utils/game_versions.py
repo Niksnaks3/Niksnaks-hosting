@@ -24,7 +24,7 @@ def is_version_after(candidate: str, current: str) -> bool:
 
 
 def is_version_older(candidate: str, current: str) -> bool:
-    """Compares the numbers only, so 1.21 and 1.21.0 are the same. False when either has none."""
+    """Compares only the numbers, so 1.21 and 1.21.0 are equal. False when either has none."""
 
     def numbers(value: str) -> list[int]:
         found = [int(part) for part in re.findall(r"\d+", str(value or ""))[:4]]

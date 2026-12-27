@@ -1,6 +1,6 @@
-"""The host's servers.json is never overwritten with a list that could not be read.
+"""A host's servers.json is never overwritten after a failed read.
 
-Run with:  python -m unittest
+Run with: python -m unittest
 """
 
 from __future__ import annotations

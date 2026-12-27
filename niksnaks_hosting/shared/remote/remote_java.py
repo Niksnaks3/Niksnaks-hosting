@@ -10,19 +10,18 @@ from niksnaks_hosting.shared.utils.constants import get_adoptium_jre_url_for
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.remote.host import SshHost
 
-# Runtimes live beside the servers, under the login user's home, so installing one
-# never needs root on the host -- or Administrator, on a Windows one.
+# Runtimes are next to the servers in the login user's home, so installing one never needs
+# root or Administrator.
 REMOTE_JRES_DIR = "niksnaks-hosting/jres"
 
 ProgressFn = Callable[[float, str], None]
 
 
 class RemoteJavaManager:
-    """Puts a Java runtime on a host and finds it again.
+    """Installs a Java runtime on a host and finds it again.
 
-    The host's own platform and architecture decide which build is fetched -- a Windows
-    desktop managing a Linux box needs the Linux build, and the other way round -- and
-    the download runs on the host, so a runtime never travels through this machine.
+    The build depends on the host's platform and architecture, not on this computer's. The
+    download runs on the host.
     """
 
     def __init__(self, host: SshHost) -> None:
@@ -34,10 +33,10 @@ class RemoteJavaManager:
         return f"{self.host.home}/{REMOTE_JRES_DIR}"
 
     def machine(self) -> str:
-        """The host's architecture, in the spelling Adoptium's arch map understands."""
+        """The host's architecture, as Adoptium's arch map names it."""
         if self._arch:
             return self._arch
-        # Detection already asked, as part of working out which kind of machine this is.
+        # Already known when the platform was detected.
         if self.host.arch:
             self._arch = self.host.arch
             return self._arch
@@ -46,7 +45,7 @@ class RemoteJavaManager:
         return self._arch
 
     def java_path(self, java_version: int) -> str:
-        """The managed runtime for this version, or the host's own java, or nothing."""
+        """The app's own runtime for this version, or the host's java, or nothing."""
         managed = self._find_managed(java_version)
         if managed:
             return managed
@@ -56,12 +55,11 @@ class RemoteJavaManager:
         return ""
 
     def jre_roots(self, java_version: int) -> list[str]:
-        """Where a runtime of this version could already be, best first.
+        """Where a runtime of this version may already be, best first.
 
-        The second entry is the one that matters for an adopted server: a copy of this
-        app installed on that machine has its own runtimes, in exactly this layout, and
-        downloading a second identical JRE beside them would be a few hundred megabytes
-        spent to end up where we already were.
+        The second entry is for an adopted server. A copy of this app on that machine has its
+        own runtimes in the same layout, and using one saves a download of a few hundred
+        megabytes.
         """
         version = int(java_version)
         roots = [f"{self.jres_dir}/jre-{version}"]
@@ -74,12 +72,11 @@ class RemoteJavaManager:
         return roots
 
     def _find_managed(self, java_version: int) -> str:
-        """Look for the binary rather than guessing the folder name.
+        """Search for the binary, because the folder name is not known.
 
-        The archive unpacks to a single versioned directory -- jdk-21.0.5+11-jre --
-        whose name is not known ahead of time. Walking it over SFTP rather than with a
-        shell glob means one fewer command dialect to get right, and works the same on
-        both kinds of host.
+        The archive unpacks to one folder with the version in its name, such as
+        jdk-21.0.5+11-jre. The search uses SFTP and no shell, so it works the same on both
+        platforms.
         """
         binary = self.host.ops.java_binary
         for root_path in self.jre_roots(java_version):
@@ -108,7 +105,7 @@ class RemoteJavaManager:
         return major
 
     def ensure_java(self, java_version: int, progress: ProgressFn | None = None) -> str:
-        """The path to a runtime of at least this version, installing one if needed."""
+        """The path to a runtime of at least this version. Installs one if needed."""
         existing = self.java_path(java_version)
         if existing:
             return existing
@@ -123,8 +120,7 @@ class RemoteJavaManager:
         if progress:
             progress(0.0, _("Downloading Java {} on {}").format(java_version, self.host.name))
 
-        # Adoptium answers with a redirect to the real file; every downloader used here
-        # follows it.
+        # Adoptium redirects to the real file. Every downloader used here follows that.
         self.host.fetch_url(
             url,
             archive,

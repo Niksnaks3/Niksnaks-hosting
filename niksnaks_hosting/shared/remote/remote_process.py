@@ -20,27 +20,25 @@ from niksnaks_hosting.shared.utils.constants import (
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.remote.host import SshHost
 
-# How often the unit is asked whether it is still up. Console output arrives on its own
-# stream, so this only has to notice a server that died without saying anything.
+# How often the unit is asked whether it is still up. Console output has its own stream, so
+# this only has to notice a server that stopped without printing anything.
 STATE_POLL_SECONDS = 5.0
 
-# How often a server we are stopping but did not start is asked whether it has gone.
-# Each round is an SSH round trip, so this is slower than the local equivalent.
+# How often the app checks whether a server it did not start has stopped after a stop. Each
+# check is an SSH round trip, so this is slower than for a local server.
 FOREIGN_STOP_POLL_SECONDS = 2.0
 
-# How much of an existing console.log to replay when picking up a server that was
-# already running. A server up for a week has a log nobody wants shown in full.
+# How much of an existing console.log to replay for a server that was already running. The log
+# of a server that has run for a week is too long to show in full.
 ADOPT_TAIL_LINES = 500
 
 
 class RemoteServerProcess(ServerProcess):
-    """A server running on another machine, presented exactly like a local one.
+    """A server on another machine, with the same interface as a local one.
 
-    Everything above this class -- the console view, the player counter, the sidebar
-    status dot -- is the same code that drives a local server. Only the three things
-    that genuinely differ are overridden: how the process is started and stopped, how a
-    console command reaches it, and where its output is read from. Whether the machine
-    keeps it alive with systemd or the Task Scheduler is settled below, by host.ops.
+    The console view, the player counter and the sidebar use the same code for both. This
+    class only overrides how the process starts and stops, how a command reaches it and where
+    its output comes from. host.ops decides between systemd and the Task Scheduler.
     """
 
     def __init__(
@@ -68,12 +66,11 @@ class RemoteServerProcess(ServerProcess):
         )
         self.host = host
         self.server_id = server_id
-        # Overwrite what the base class made of the path: it is a folder on the host.
+        # The base class made this a Path. It is a folder on the host, so set it again.
         self.server_dir = host.path(server_dir)
         self.description = description or f"Minecraft server {server_id}"
-        # Where Java lives on the far machine is one SSH round trip to answer, and it is
-        # not needed until this server is actually started. Held as a callable so
-        # building the object stays free of the network.
+        # Finding Java on the host takes an SSH round trip and is only needed at start. As a
+        # callable, it keeps the constructor off the network.
         self._java_path_provider = java_path_provider
         self._service = None
         self._service_lock = threading.Lock()
@@ -82,23 +79,21 @@ class RemoteServerProcess(ServerProcess):
         self._watch_thread: threading.Thread | None = None
         self._stopping = threading.Event()
         self._last_heartbeat = 0.0
-        # Set when the running process was found rather than started by this class --
-        # it did not come from our unit/task, so its liveness has to be polled by
-        # re-scanning the host instead of asking the service manager about itself.
+        # Set when the running process was found and not started by this class. It has no unit
+        # or task of ours, so the app checks its pid on the host.
         self._foreign = False
-        # Set when the machine could not be reached, so the app can say that instead of
-        # showing a server as switched off when it has simply lost sight of it.
+        # Set when the host could not be reached, so the app can say that and does not show
+        # the server as switched off.
         self.host_unreachable = False
         self._unreachable_said = ""
 
     # ------------------------------------------------------------------ identity
     @property
     def service(self):
-        """The host's way of keeping this server alive, resolved on first use.
+        """The systemd or Task Scheduler service for this server, made on first use.
 
-        Which kind it is -- a systemd user unit or a Scheduled Task -- is the host's
-        business, not this class's, and working it out can mean asking the machine.
-        __init__ runs on the main thread, so it must not be the place that asks.
+        Finding out which one can require an SSH round trip, and __init__ runs on the main
+        thread, so it is not done there.
         """
         with self._service_lock:
             if self._service is None:
@@ -115,14 +110,13 @@ class RemoteServerProcess(ServerProcess):
 
     @property
     def process(self):
-        # There is no local process object; nothing may assume otherwise.
+        # There is no local process object, so no code may expect one.
         return None
 
     @property
     def command_echoes_back(self) -> bool:
-        # Only for a server something else started: that is the case where the command
-        # goes through the folder's inbox and the app on the far side types it in and
-        # says so in the console log this one is reading.
+        # Only for a server something else started. Its commands go through the folder's
+        # inbox, and the app on the host writes them to the console log that is shown here.
         return self._foreign
 
     # -------------------------------------------------------------------- launch
@@ -143,8 +137,8 @@ class RemoteServerProcess(ServerProcess):
         if not self.java_path:
             return [], ""
 
-        # A Windows host needs win_args.txt: its classpath separator is ';', and a
-        # unix_args.txt handed to it would silently produce one enormous broken path.
+        # A Windows host needs win_args.txt, because its classpath separator is ';'. With
+        # unix_args.txt the whole classpath would be read as one path.
         loader_args, launch_error = resolve_launch_args(
             self.server_dir, self.loader_type, prefer_windows=ops.platform == "windows"
         )
@@ -163,13 +157,11 @@ class RemoteServerProcess(ServerProcess):
         )
 
     def start(self) -> bool:
-        """Ask the host to start the server. Everything after saying so is off-thread.
+        """Ask the host to start the server. Only the status change happens on this thread.
 
-        Starting a server over SSH is half a dozen round trips -- reading the loader's
-        args file, looking for a process already in the folder, writing the unit,
-        starting it -- and this is called straight off a button press. Doing any of it
-        here would freeze the window until the far machine answered, which for one that
-        has just gone to sleep is the better part of a minute.
+        A start over SSH takes about six round trips, such as reading the loader's args file,
+        looking for a running process, writing the unit and starting it. This is called from a
+        button press, so doing that here would freeze the window until the host answers.
         """
         if self.is_running:
             return False
@@ -191,9 +183,9 @@ class RemoteServerProcess(ServerProcess):
             self.status = ServerStatus.STOPPED
             return
 
-        # Two JVMs on one world directory corrupt it, and the far machine may well have
-        # its own copy of this app pointed at the same folder. The service manager only
-        # knows about its own unit, so this asks the machine itself.
+        # Two JVMs on one world folder corrupt it, and the host's own copy of this app may use
+        # the same folder. The service manager only knows its own unit, so ask the machine
+        # itself.
         foreign = 0
         try:
             foreign = self.service.foreign_process_pid()
@@ -207,14 +199,14 @@ class RemoteServerProcess(ServerProcess):
             )
             self.adopt_running_state(pid=foreign)
             if self._status == ServerStatus.STARTING:
-                # Adoption did not take -- a state sweep had it -- so the row must not
-                # be left claiming this app is starting something it is not.
+                # The adoption did not happen here, because a state sweep was first. Do not
+                # leave the status on starting.
                 self.status = ServerStatus.STOPPED
             return
 
-        # Nothing is running, but another install of this app may still be looking after
-        # this folder and about to start it. Said rather than refused: the marker is
-        # advisory, and refusing on it would leave a server unstartable after a crash.
+        # Nothing is running, but another install of this app may manage this folder and be
+        # about to start the server. This is a warning and no refusal, because the marker can
+        # be left from a crash.
         other = self._other_owner()
         if other:
             self._emit_output(
@@ -229,9 +221,8 @@ class RemoteServerProcess(ServerProcess):
 
         try:
             self.service.write_unit(self.description, command, self.ram_mb)
-            # Anything set-up could not do that was worth attempting but not worth
-            # refusing to start over. Said here because this is the only place with a
-            # console to say it in.
+            # Setup steps that failed without stopping the start. They are shown here because
+            # this is the first place with a console.
             for warning in self.service.take_warnings():
                 self._emit_output(f"[Niksnaks-Hosting] {warning}\n")
             self.service.start()
@@ -241,8 +232,8 @@ class RemoteServerProcess(ServerProcess):
             return
 
         self._stopping = threading.Event()
-        # Ask once up front rather than leaving the pid blank until the first poll:
-        # the performance view wants it as soon as the server appears to be running.
+        # Ask for the pid now, because the performance view needs it as soon as the server
+        # runs.
         try:
             self._pid = self.service.state().pid or None
         except Exception:
@@ -262,8 +253,8 @@ class RemoteServerProcess(ServerProcess):
 
         def worker() -> None:
             try:
-                # The unit's ExecStop types "stop" into the console, so systemd waits
-                # for the world to be written out rather than killing the process.
+                # The unit's ExecStop sends "stop" to the console, so systemd waits for the
+                # world to be saved and does not kill the process.
                 self.service.stop()
             except Exception as e:
                 self._emit_output(f"[Niksnaks-Hosting] Could not stop the server: {e}\n")
@@ -275,12 +266,10 @@ class RemoteServerProcess(ServerProcess):
     def _stop_foreign(self, timeout: float = STOP_GRACE_SECONDS) -> bool:
         """Stop a server on the host that something else started.
 
-        There is no unit of ours to ask -- systemctl would stop a unit that was never
-        loaded and cheerfully report success while the JVM carried on holding the world
-        open. What there is, is the folder: the server is reading its console from an
-        inbox in it, whether a unit written from a third machine is feeding that inbox
-        straight down its stdin or the far machine's own copy of this app is watching
-        the file. So "stop" goes there, and the pid says when it worked.
+        It has no unit of ours. systemctl would report success for a unit that was never
+        loaded, while the server kept running. But the server does read the inbox in its
+        folder, either directly as its stdin or through the host's own copy of this app. So
+        "stop" goes there, and the pid shows when the server has ended.
         """
         pid = int(self._pid or 0)
 
@@ -288,8 +277,8 @@ class RemoteServerProcess(ServerProcess):
             self._emit_output(
                 f"[Niksnaks-Hosting] Nothing on {self.host.name} is listening to this "
                 "server's console, so a stop sent from here would not arrive. It was "
-                "started by something that does not read the server folder -- an older "
-                "Niksnaks-Hosting, or a script. Stop it over there, update the copy of "
+                "started by something that does not read the server folder, such as an "
+                "older Niksnaks-Hosting or a script. Stop it over there, update the copy of "
                 "this app on that computer, or use Force stop.\n"
             )
             self.status = ServerStatus.RUNNING
@@ -334,32 +323,26 @@ class RemoteServerProcess(ServerProcess):
         timeout: float = STOP_GRACE_SECONDS,
         on_wait: Callable[[float], None] | None = None,
     ) -> bool:
-        """Closing this app never stops a server on another machine. Does nothing.
+        """Do nothing. Closing this app never stops a server on another machine.
 
-        Signature and contract are the base class's, deliberately: quitting calls this
-        without knowing or caring where a server is. What it means, though, is the
-        opposite of what it means locally. On this computer, closing the window is the
-        last moment a world can be written out, so the base class saves it. On a host it
-        is not: the server is run by that machine's service manager, it was up before
-        this window opened, it stays up after it closes, and other people are very
-        likely playing on it. The whole point of putting a server on a host is that the
-        computer you administer it from can be closed, suspended or carried out of the
-        building without the server noticing.
+        Quitting calls this on every server, so it has the same signature as in the base
+        class. For a local server, closing the app is the last chance to save the world, so
+        the base class stops it. A server on a host is run by that machine's service manager
+        and keeps running, often with players on it.
 
-        Stopping and backing that server up is the job of the copy of this app on the
-        host itself, when *that* one is closed -- see ServerProcess._stop_adopted_and_wait.
+        The copy of this app on the host stops and backs up the server when that copy is
+        closed. See ServerProcess._stop_adopted_and_wait.
 
-        ServerManager.shutdown_all_gracefully already leaves remote servers out of the
-        quit entirely; this is here so that a caller that has not learned to would still
-        do no harm.
+        ServerManager.shutdown_all_gracefully already leaves remote servers out. This protects
+        them from any other caller.
         """
         return True
 
     def stop_on_host_and_wait(self) -> bool:
         """Stop the server on its host and block until it is down, as a restart needs.
 
-        stop_and_wait is the one quitting calls, and leaves the server alone. Returns
-        False when the server is still up, or when the host cannot say that it is not.
+        Quitting uses stop_and_wait, which leaves the server alone. Returns False when the
+        server is still up, or when the host cannot be asked.
         """
         self.stop()
         while self._status == ServerStatus.STOPPING:
@@ -376,7 +359,8 @@ class RemoteServerProcess(ServerProcess):
         def worker() -> None:
             try:
                 if self._foreign and self._pid:
-                    # Not ours to ask the service manager about, but a pid is a pid.
+                    # The service manager does not know this server, but its pid can be killed
+                    # directly.
                     self.service.kill_pid(int(self._pid))
                 else:
                     self.service.kill()
@@ -384,18 +368,16 @@ class RemoteServerProcess(ServerProcess):
                 pass
             self._finish_stopped()
 
-        # Killing is an SSH round trip and this comes straight off a button press.
+        # Killing takes an SSH round trip, and this is called from a button press.
         threading.Thread(target=worker, daemon=True).start()
 
     def detach(self) -> None:
-        """Stop following this server, and change nothing about it.
+        """Stop following this server and change nothing about it.
 
-        What the app does when it is asked to forget a host: the unit or task on the far
-        machine goes on running exactly as it is, its folder is left alone, and its own
-        machine's copy of this app still has it. All that ends is the watching -- the
-        console channel, the state poller, and the ownership marker claiming this
-        install is the one looking after the folder, which stops being true the moment
-        there is nobody here to look.
+        Used when the app forgets a host. The unit or task, the folder and the record in the
+        host's own copy of this app all stay. Only this app's console channel, state poller
+        and ownership marker end. The marker must go, because this install no longer manages
+        the folder.
         """
         self._stopping.set()
         self._release_ownership()
@@ -412,9 +394,8 @@ class RemoteServerProcess(ServerProcess):
 
         def worker() -> None:
             try:
-                # A server something else started is not behind our unit's FIFO or its
-                # console port, but it is reading the folder's inbox, which is the one
-                # channel that does not depend on who launched it.
+                # A server that something else started has no FIFO or console port of ours,
+                # but it does read the folder's inbox.
                 if self._foreign:
                     self.service.send_console_file(command)
                 else:
@@ -422,7 +403,7 @@ class RemoteServerProcess(ServerProcess):
             except Exception as e:
                 self._emit_output(f"[Niksnaks-Hosting] Could not send the command: {e}\n")
 
-        # One SSH round trip, and this is called straight off the console entry.
+        # This takes an SSH round trip, and it is called from the console's text field.
         threading.Thread(target=worker, daemon=True).start()
 
     # -------------------------------------------------------------------- output
@@ -445,8 +426,8 @@ class RemoteServerProcess(ServerProcess):
                         if not chunk:
                             break
                         pending += chunk
-                        # Hold back a partial last line so a split write never shows
-                        # up as two broken console lines.
+                        # Keep a partial last line for the next chunk, so it is not shown as
+                        # two lines.
                         *lines, pending = pending.split("\n")
                         for line in lines:
                             self._handle_output_line(line + "\n")
@@ -468,7 +449,7 @@ class RemoteServerProcess(ServerProcess):
         self._console_thread.start()
 
     def _start_state_watch(self) -> None:
-        """Notice a server that stopped without the app asking it to."""
+        """Notice a server that stopped without this app asking for it."""
         stopping = self._stopping
 
         def watcher() -> None:
@@ -477,10 +458,9 @@ class RemoteServerProcess(ServerProcess):
                 if stopping.is_set() or self._status == ServerStatus.STOPPED:
                     return
                 if self._foreign:
-                    # There is no unit/task behind this process to ask about itself, so
-                    # the pid is the whole of the evidence. Asking after that one pid is
-                    # a great deal cheaper than the scan that first turned it up, which
-                    # walks every process on the machine.
+                    # There is no unit or task to ask about this process, so check its pid.
+                    # That is much cheaper than the scan that found it, which walks every
+                    # process on the host.
                     try:
                         if self._pid:
                             active = self.service.pid_alive(int(self._pid))
@@ -492,9 +472,8 @@ class RemoteServerProcess(ServerProcess):
                     try:
                         state = self.service.state()
                     except Exception as e:
-                        # Losing the link is not evidence the server went down, so the
-                        # status stays as it was -- but it is worth saying, or the row
-                        # goes on claiming to know something it stopped being told.
+                        # A lost connection does not mean that the server stopped, so the
+                        # status stays. Say in the console that the host cannot be reached.
                         self._note_unreachable(e)
                         continue
                     self._clear_unreachable()
@@ -502,8 +481,8 @@ class RemoteServerProcess(ServerProcess):
                     if active:
                         self._pid = state.pid or self._pid
                 if active:
-                    # The watcher is already awake on a timer, so the marker rides along
-                    # rather than costing a thread of its own.
+                    # This thread already wakes up on a timer, so it refreshes the marker as
+                    # well.
                     if time.monotonic() - self._last_heartbeat >= HEARTBEAT_SECONDS:
                         self._claim_ownership()
                     continue
@@ -516,14 +495,13 @@ class RemoteServerProcess(ServerProcess):
         self._watch_thread.start()
 
     def _console_reaches_server(self) -> bool:
-        """Whether a line put in this folder's inbox would actually reach the server.
+        """Whether a line in this folder's inbox would reach the server.
 
-        Two ways it can. A unit of ours -- possibly written by this app on a third
-        computer -- holds the inbox open as the process's stdin, in which case it is a
-        FIFO and an append goes straight in. Otherwise a copy of this app on the host is
-        running the server itself and watching the file, which it says in the folder's
-        owner marker. Neither is true for a server started by an older release, and
-        sending into that is how a world gets killed at the end of the grace period.
+        There are two ways. A unit of ours, possibly written from a third computer, holds the
+        inbox open as the process's stdin, and then it is a FIFO. Otherwise a copy of this app
+        on the host runs the server and watches the file, which the owner marker says. Neither
+        is true for a server started by an older release. A stop sent there would end with the
+        server being killed after the wait.
         """
         from niksnaks_hosting.shared.remote.ownership import console_is_watched
         from niksnaks_hosting.shared.remote.remote_service import CONSOLE_IN
@@ -536,13 +514,13 @@ class RemoteServerProcess(ServerProcess):
         try:
             return console_is_watched(self.server_dir)
         except Exception:
-            # Unreachable is not the same as unwatched, and refusing on a blip would be
-            # the wrong way round: let the stop be attempted and time out instead.
+            # The host could not be asked, which does not mean that nobody reads the inbox.
+            # Try the stop and let it time out.
             return True
 
     # ------------------------------------------------------------------ ownership
     def _other_owner(self):
-        """Another install of this app that has been looking after this folder lately."""
+        """Another install of this app that managed this folder recently."""
         try:
             from niksnaks_hosting.shared.remote.ownership import other_owner
 
@@ -551,9 +529,8 @@ class RemoteServerProcess(ServerProcess):
             return None
 
     def _claim_ownership(self) -> None:
-        # A server this app merely found is being looked after by whatever started it.
-        # Stamping our own marker on it would tell the other install that the folder
-        # had changed hands, when in fact we cannot even reach its console.
+        # A server this app only found is managed by whatever started it. Writing our marker
+        # would tell the other install that this app had taken over.
         if self._foreign:
             return
         try:
@@ -565,7 +542,7 @@ class RemoteServerProcess(ServerProcess):
             pass
 
     def _release_ownership(self) -> None:
-        """Let go of the marker off the main thread; it is one SFTP round trip."""
+        """Remove the marker off the main thread, because it takes an SFTP round trip."""
 
         def worker() -> None:
             try:
@@ -595,11 +572,9 @@ class RemoteServerProcess(ServerProcess):
 
     # --------------------------------------------------------------------- state
     def _note_unreachable(self, error: Exception) -> None:
-        """Say in this server's own console that its machine could not be reached.
+        """Say in this server's console that its host could not be reached.
 
-        Said once per distinct reason rather than on every poll: repeated every few
-        seconds it would bury the console, and the point is only that an answer is
-        waiting there for whoever wonders why the server reads as stopped.
+        Said once per reason. Repeating it at every poll would fill the console.
         """
         self.host_unreachable = True
         text = f"[Niksnaks-Hosting] Could not reach {self.host.name}: {error}\n"
@@ -615,17 +590,15 @@ class RemoteServerProcess(ServerProcess):
             self._emit_output(f"[Niksnaks-Hosting] {self.host.name} is reachable again.\n")
 
     def adopt_running_state(self, pid: int | None = None) -> None:
-        """Pick up a server that is already running rather than starting it.
+        """Attach to a server that is already running.
 
-        With no *pid*, this is the app-launch case: servers on a host outlive the app
-        entirely, so each one is asked whether it is up, and the ones that are get
-        their console reattached as though the app had started them.
+        Without *pid*, this is the case at app launch. Servers on a host keep running after
+        the app closes, so each one is asked whether it is up. For those that are, the console
+        is attached as if the app had started them.
 
-        With *pid*, the process was found by foreign_process_pid() -- something else
-        started it, so it is not behind our unit/task and service.state() will never
-        report it as active. The pid itself is the only evidence there is, and the
-        watcher below is told to keep re-scanning for it rather than asking the
-        service manager about a unit that was never involved.
+        With *pid*, foreign_process_pid() found the process. Something else started it, so it
+        is not in our unit or task and service.state() never reports it as active. The watcher
+        then checks that pid and not the service manager.
         """
         if not self._adopt_lock.acquire(blocking=False):
             return
@@ -636,7 +609,7 @@ class RemoteServerProcess(ServerProcess):
 
     def _adopt_running_state(self, pid: int | None = None) -> None:
         if self._status != ServerStatus.STOPPED and pid is None:
-            # Another round got there first while this one was waiting on the host.
+            # Another call attached first, while this one was waiting for the host.
             return
 
         self._foreign = pid is not None
@@ -644,20 +617,17 @@ class RemoteServerProcess(ServerProcess):
             try:
                 state = self.service.state()
             except Exception as e:
-                # Staying silent here is what makes an unreachable machine look exactly
-                # like a server somebody switched off, which is the harder of the two to
-                # work out from the outside.
+                # Without a message, a host that cannot be reached looks the same as a server
+                # that somebody switched off.
                 self._note_unreachable(e)
                 return
             self._clear_unreachable()
             if state.active:
                 pid = state.pid
             else:
-                # No unit of ours is up, which is not the same as the server being
-                # down. The far machine's own copy of this app starts its servers as
-                # plain child processes that no service manager knows about, and only
-                # looking for them finds those -- without this, a server somebody
-                # started over there reads as stopped here for as long as the app runs.
+                # Our unit is not up, but the server can still be running. The host's own copy
+                # of this app starts servers as child processes that no service manager knows.
+                # Without this scan, such a server would show as stopped here.
                 try:
                     pid = self.service.foreign_process_pid()
                 except Exception:
@@ -676,7 +646,7 @@ class RemoteServerProcess(ServerProcess):
                 f"process {pid}, started by something else. Its console is read from "
                 "the server folder, so it can still be watched and stopped from here.\n"
             )
-        # The follower replays the tail itself rather than the tail being fetched
-        # separately and then replayed again by a stream that starts from the top.
+        # The follower replays the last lines itself. Fetching them separately would show them
+        # twice.
         self._start_console_reader(tail_lines=ADOPT_TAIL_LINES)
         self._start_state_watch()

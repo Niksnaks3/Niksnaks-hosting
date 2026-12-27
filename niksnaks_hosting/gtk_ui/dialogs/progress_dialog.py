@@ -8,16 +8,15 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 
 class ProgressDialog(Adw.Dialog):
-    """A determinate progress bar for work slow enough that people wonder if it hung.
+    """A progress bar for slow work.
 
-    Worker threads call update() straight from the thread they are on: the dialog
-    marshals onto the main loop itself and keeps only the newest value, so a download
-    reporting every quarter of a megabyte cannot flood the loop with frames nobody
-    could read anyway.
+    update() may be called from any thread. The dialog passes the value to the main loop and
+    keeps only the newest one, so a download that reports every quarter of a megabyte does not
+    flood the loop.
 
-    The dialog holds the screen while it is up, because a half-written mods folder or a
-    half-restored world is worse than waiting. That makes finish() mandatory on every
-    path out of the work, including the failing ones.
+    The dialog cannot be closed by the user, because stopping halfway would leave a
+    half-written mods folder or world. So every path out of the work, failures included, must
+    call finish().
     """
 
     def __init__(
@@ -53,8 +52,7 @@ class ProgressDialog(Adw.Dialog):
         self._bar.add_css_class("niksnaks-hosting-progress")
         box.append(self._bar)
 
-        # File names and pack paths are long and their tails are the informative part,
-        # so squeeze the middle rather than wrapping to an ever-taller dialog.
+        # File names and pack paths are long and the end says the most, so shorten the middle.
         self._detail_label = Gtk.Label(label=detail)
         self._detail_label.add_css_class("dim-label")
         self._detail_label.add_css_class("caption")
@@ -69,10 +67,10 @@ class ProgressDialog(Adw.Dialog):
         self._finished = False
 
     def update(self, fraction: float | None, title: str = "", detail: str = "") -> None:
-        """Report progress from any thread. A fraction of None pulses instead of filling.
+        """Report progress from any thread. A fraction of None pulses.
 
-        Empty title or detail leaves whatever is on screen alone, so a caller reporting
-        only bytes does not have to keep repeating the heading it already set.
+        An empty title or detail leaves the current one on screen, so a caller that only
+        reports bytes does not have to repeat the heading.
         """
         if self._finished:
             return

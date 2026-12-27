@@ -1,8 +1,7 @@
-"""Ask for a host's password when there is no key to fall back on.
+"""Ask for a host's password when there is no key to log in with.
 
-Passwords are not written to disk, so a host that never got a key installed has nothing
-to log in with after a restart. Rather than leave it broken, it is asked for once -- and
-the answer is spent on installing the key, so the question does not come back.
+Passwords are not written to disk, so a host without a key cannot log in after a restart. The
+password is asked for once and used to install the key.
 """
 
 from __future__ import annotations
@@ -63,9 +62,8 @@ def ask_host_password(parent, hosts: HostsManager, host_id: str, on_done=None) -
         if not password:
             return
 
-        # Not held before it is tried: storing a wrong password would make
-        # needs_password() report this host as having something to log in with, and
-        # the "Password…" button that offers a retry would disappear for good.
+        # Not stored before it is tried. With a wrong password stored, needs_password() would
+        # say this host can log in, and the "Password…" button to try again would disappear.
         def worker() -> None:
             from niksnaks_hosting.shared.remote.key_auth import ensure_key_auth
 
@@ -75,10 +73,9 @@ def ask_host_password(parent, hosts: HostsManager, host_id: str, on_done=None) -
             except Exception as e:
                 installed, detail = False, str(e)
 
-            # The key not taking and the password being wrong are different failures.
-            # A password that logs in is worth keeping even with no key -- the host
-            # works until the app closes, which is the whole reason set_password
-            # exists -- while a wrong one has to go, or it masks the next attempt.
+            # Two different failures. A password that logs in is kept even when the key could
+            # not be installed, because the host then works until the app closes. A wrong
+            # password is removed, or it would be tried again next time.
             password_works = False
             if not installed:
                 try:

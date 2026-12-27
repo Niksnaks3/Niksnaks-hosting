@@ -31,16 +31,15 @@ from niksnaks_hosting.shared.utils.storage import (
 
 USER_AGENT = f"Niksnaks-Hosting/{APP_VERSION}"
 
-# api.curseforge.com refuses anonymous callers, so the app reads through a public
-# mirror of it by default and only talks to CurseForge directly once the user has
-# supplied a key of their own.
+# api.curseforge.com refuses requests without a key, so the app uses a public mirror by
+# default. It talks to CurseForge directly once the user has entered a key.
 OFFICIAL_API = "https://api.curseforge.com/v1"
 PROXY_API = "https://api.curse.tools/v1/cf"
 
 GAME_ID_MINECRAFT = 432
 CLASS_ID_MODPACKS = 4471
 
-# CurseForge numbers its loaders; only the three this app can install are mapped.
+# CurseForge numbers its loaders. Only the three this app can install are listed.
 LOADER_TYPE_IDS = {LOADER_FORGE: 1, LOADER_FABRIC: 4, LOADER_NEOFORGE: 6}
 
 SORT_POPULARITY = 2
@@ -50,8 +49,8 @@ SORT_TOTAL_DOWNLOADS = 6
 
 RELEASE_TYPE_NAMES = {1: "release", 2: "beta", 3: "alpha"}
 
-# Files that record who may play and whether the terms were accepted. A modpack has
-# no business rewriting those, so they survive an install untouched.
+# Files that record who may play and whether the EULA was accepted. A modpack install leaves
+# these as they are.
 PROTECTED_FILES = frozenset(
     {
         "eula.txt",
@@ -64,9 +63,9 @@ PROTECTED_FILES = frozenset(
     }
 )
 
-# server.properties is merged rather than skipped, because a pack often needs its own
-# gameplay settings. These keys still stay as they are: they decide where the server
-# listens and what it is called, which is the app's and the user's business, not the pack's.
+# server.properties is merged and not skipped, because a pack often needs its own gameplay
+# settings. These keys keep their value. They set where the server listens and what it is
+# called, which the app and the user decide.
 PRESERVED_PROPERTIES = frozenset(
     {
         "server-port",
@@ -103,7 +102,7 @@ class CurseForgeHit:
 
     @property
     def project_id(self) -> str:
-        """The id as the install state and the UI rows spell it."""
+        """The id as the install state and the UI rows write it."""
         return str(self.mod_id)
 
 
@@ -132,7 +131,7 @@ class CurseForgeFile:
 
     @property
     def mc_versions(self) -> list[str]:
-        """Only the Minecraft versions; CurseForge mixes loader names into the same list."""
+        """Only the Minecraft versions. CurseForge puts loader names in the same list."""
         return [v for v in self.game_versions if v and v[0].isdigit()]
 
     @property
@@ -145,7 +144,8 @@ class ModpackInstallResult:
     downloaded_files: int = 0
     extracted_files: int = 0
     managed_mod_files: list[str] = field(default_factory=list)
-    # Mods whose author opted out of third-party downloads; the pack is incomplete without them.
+    # Mods whose author does not allow third-party downloads. The pack is incomplete without
+    # them.
     manual_downloads: list[tuple[str, str]] = field(default_factory=list)
     used_server_pack: bool = False
     pack_mc_version: str = ""
@@ -295,7 +295,7 @@ def get_files(
     index: int = 0,
     page_size: int = 30,
 ) -> list[CurseForgeFile]:
-    """Downloadable files for a project, newest first, optionally narrowed to what fits a server."""
+    """Downloadable files for a project, newest first, optionally only those that fit a server."""
     params: dict[str, Any] = {
         "index": max(0, int(index)),
         "pageSize": max(1, min(50, int(page_size))),
@@ -325,7 +325,7 @@ def get_file(mod_id: int | str, file_id: int | str) -> CurseForgeFile | None:
 
 
 def find_compatible_file(mod_id: int | str, game_version: str, loader: str) -> CurseForgeFile | None:
-    """The newest file for this server, preferring a full release over a beta."""
+    """The newest file for this server. A full release goes before a beta."""
     files = get_files(mod_id, game_version=game_version, loader=loader, page_size=20)
     if not files:
         return None
@@ -335,7 +335,7 @@ def find_compatible_file(mod_id: int | str, game_version: str, loader: str) -> C
 
 
 def resolve_server_pack(pack_file: CurseForgeFile) -> CurseForgeFile | None:
-    """The author's ready-to-run server build of a pack, when they published one."""
+    """The author's server build of a pack, when there is one."""
     if not pack_file.server_pack_file_id:
         return None
     server_file = get_file(pack_file.mod_id, pack_file.server_pack_file_id)
@@ -365,10 +365,10 @@ def _download_to_file(
     size: int = 0,
     sha1: str = "",
 ) -> None:
-    """Stream a download to disk; pack archives run to hundreds of megabytes.
+    """Download to disk in chunks, because pack archives can be hundreds of megabytes.
 
-    *dest* is only replaced once the bytes match the length and SHA-1 CurseForge lists,
-    so a download that fails never leaves a broken file behind.
+    *dest* is only replaced once the length and SHA-1 match what CurseForge lists, so a failed
+    download never leaves a broken file.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -389,7 +389,7 @@ def _download_to_file(
                     if on_bytes:
                         on_bytes(done, total)
 
-        # read() with a size returns b"" when the connection drops early instead of raising.
+        # read() with a size returns b"" when the connection drops early. It does not raise.
         if total and done != total:
             raise OSError(
                 f"The download of {dest.name} broke off after {human_size(done)} of {human_size(total)}. Try again."
@@ -402,7 +402,7 @@ def _download_to_file(
 
 
 def _merge_server_properties(server_root: Path, incoming: bytes) -> None:
-    """Take the pack's gameplay settings but keep the server where the user put it."""
+    """Take the pack's gameplay settings, but keep the server's own port and name."""
     from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 
     config = ConfigManager(server_root)
@@ -417,8 +417,9 @@ def _merge_server_properties(server_root: Path, incoming: bytes) -> None:
             continue
         key, value = stripped.split("=", 1)
         key = key.strip()
-        # Preserved keys belong to the app and the user. Keys the current file does not
-        # have are skipped as well: a pack's properties can target a different build.
+        # Preserved keys belong to the app and the user. Keys the current file does not have
+        # are skipped too, because a pack's properties can be for a different Minecraft
+        # version.
         if key in PRESERVED_PROPERTIES or key not in current:
             continue
         config.set_value(key, value.strip())
@@ -437,7 +438,7 @@ def _extract_archive(
     progress_base: float = 0.0,
     progress_span: float = 1.0,
 ) -> None:
-    """Unpack an archive over the server, guarding the app-owned files and against zip slip."""
+    """Unpack an archive over the server. Skips the files the app owns and refuses paths outside the folder."""
     with zipfile.ZipFile(archive) as zf:
         entries = [zi for zi in zf.infolist() if not zi.is_dir()]
         total = len(entries) or 1
@@ -461,8 +462,7 @@ def _extract_archive(
                     _merge_server_properties(server_root, zf.read(zinfo))
                 continue
 
-            # The server's picture belongs to whoever set it, and a pack does not get
-            # to replace one the user chose.
+            # A pack does not replace a picture the user chose.
             if is_pack_protected_icon(server_root, target):
                 continue
 
@@ -488,13 +488,13 @@ def _parse_manifest(zf: zipfile.ZipFile) -> dict[str, Any] | None:
 
 _FORGE_INSTALLER_RE = re.compile(r"^forge-(?P<mc>[\d.]+)-(?P<loader>[\d.]+)-installer\.jar$", re.IGNORECASE)
 
-# NeoForge names its installer after the loader build alone, because that build already
-# spells out the Minecraft version it targets.
+# NeoForge names its installer after the loader build alone, because that number already
+# contains the Minecraft version.
 _NEOFORGE_INSTALLER_RE = re.compile(r"^neoforge-(?P<loader>[\d.]+(?:-beta)?)-installer\.jar$", re.IGNORECASE)
 
 
 def _detect_versions_from_installer(server_root: Path) -> tuple[str, str]:
-    """A server pack usually ships the loader installer it expects; its name says which."""
+    """The loader build from the name of the installer that a server pack usually contains."""
     try:
         jars = sorted(server_root.glob("*-installer.jar"))
     except OSError:
@@ -515,7 +515,7 @@ def _detect_versions_from_installer(server_root: Path) -> tuple[str, str]:
 
 
 def _apply_manifest_metadata(result: ModpackInstallResult, manifest: dict[str, Any]) -> None:
-    """Read the Minecraft version and loader a pack declares for itself."""
+    """Read the Minecraft version and loader from a pack's manifest."""
     minecraft = manifest.get("minecraft") or {}
     result.pack_mc_version = str(minecraft.get("version") or "")
 
@@ -535,7 +535,7 @@ def _install_from_manifest(
     timeout: float,
     progress: Callable[[float, str], None] | None,
 ) -> None:
-    """Install a client-style pack: fetch every mod the manifest lists, then its overrides."""
+    """Install a client pack: download every mod in the manifest, then apply its overrides."""
     with zipfile.ZipFile(archive) as zf:
         manifest = _parse_manifest(zf)
         if not manifest:
@@ -553,8 +553,8 @@ def _install_from_manifest(
     if progress:
         progress(0.10, "")
 
-    # Each mod needs its own metadata call, so resolve them a few at a time; the
-    # downloads themselves stay sequential to keep the mirror happy.
+    # Each mod needs its own metadata request, so a few run at the same time. The downloads
+    # run one by one, to keep the load on the mirror low.
     def resolve(pair: tuple[int, int]) -> CurseForgeFile | None:
         return get_file(pair[0], pair[1])
 
@@ -578,7 +578,7 @@ def _install_from_manifest(
             continue
 
         if not entry.download_url:
-            # The author opted out of third-party downloads, so the app cannot fetch it.
+            # The author does not allow third-party downloads, so the app cannot fetch it.
             result.manual_downloads.append(
                 (entry.display_name or entry.file_name or str(entry.file_id), str(entry.mod_id))
             )
@@ -627,8 +627,8 @@ def install_modpack(
 ) -> ModpackInstallResult:
     """Install a CurseForge modpack into a server folder.
 
-    Prefers the author's server pack, which is already stripped of client-only mods.
-    Falls back to the client pack's manifest when no server build was published.
+    Uses the author's server pack when there is one, because it has no client-only mods.
+    Otherwise it installs from the client pack's manifest.
     """
     server_root = Path(server_dir)
     server_root.mkdir(parents=True, exist_ok=True)
@@ -668,8 +668,8 @@ def install_modpack(
 
         def on_bytes(done: int, size: int) -> None:
             share = (done / size) if size else 0.0
-            # Downloading the archive is most of a server-pack install and only the
-            # opening act of a manifest install.
+            # Downloading the archive is most of the work for a server pack, and only the
+            # first step for a manifest install.
             progress(0.02 + share * (0.55 if result.used_server_pack else 0.06), "")
 
         _download_to_file(
@@ -703,8 +703,8 @@ def install_modpack(
         else:
             _install_from_manifest(archive, server_root, result, timeout, progress)
 
-    # Not every server pack carries a manifest. The installer it ships knows the exact
-    # loader build; failing that, the catalogue entry the search already matched on does.
+    # Not every server pack has a manifest. The installer inside it gives the exact loader
+    # build. Without one, use the CurseForge entry that the search matched.
     if not result.pack_loader_version:
         installer_mc, installer_loader = _detect_versions_from_installer(server_root)
         result.pack_loader_version = installer_loader

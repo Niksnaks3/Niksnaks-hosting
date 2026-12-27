@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-# Imported for its side effect: it installs the _() every module's strings go through.
+# Imported for its side effect. It installs _(), which every module uses for its strings.
 import niksnaks_hosting.i18n  # noqa: F401
 
 

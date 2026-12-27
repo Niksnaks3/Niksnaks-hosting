@@ -1,23 +1,20 @@
-"""Keeping a server alive on a Windows host, where nothing else will.
+"""Keep a server running on a Windows host with a Scheduled Task.
 
-A process started over SSH on Windows dies with the session: OpenSSH puts the whole
-session in a job object and tears it down on disconnect. A Scheduled Task does not --
-`schtasks /Run` hands the work to the Task Scheduler service, which is outside that job
-object entirely, and an AtStartup trigger is the same switch as systemd's `enable`.
+A process started over SSH on Windows ends with the session, because OpenSSH puts the session
+in a job object and closes it on disconnect. A Scheduled Task runs outside that job object.
+`schtasks /Run` hands the work to the Task Scheduler service, and an AtStartup trigger does
+the same as systemd's `enable`.
 
-The three things that differ from the systemd side, and why:
+There are three differences with systemd:
 
-* **No FIFO.** Console commands for a Java server go over RCON instead, tunnelled
-  through the SSH connection that is already open (see rcon.py), which is better than a
-  pipe anyway because the server answers back. Bedrock has no RCON, so for those the
-  launcher watches console.in and feeds it to the process's stdin -- a poll where Linux
-  gets a real FIFO, but the same idea and the same file name.
-* **No ExecStop.** A task can be ended, but nothing runs on the way down, so a clean
-  save has to be asked for over RCON first and only then enforced. The gap that leaves:
-  a Windows *shutdown* kills the JVM without a save, and Minecraft's own autosave is the
-  only thing standing between that and lost minutes.
-* **No memory cap.** MemoryMax has no schtasks equivalent. -Xmx is the real limit
-  anyway; it is simply not backed up by the operating system here.
+* **No FIFO.** Commands for a Java server go over RCON, through the SSH connection that is
+  already open (see rcon.py). RCON also returns the server's answer. Bedrock has no RCON, so
+  there the launcher checks console.in on a timer and sends new lines to the process's stdin.
+* **No ExecStop.** Nothing runs when a task is ended, so the app first asks for a clean stop
+  over RCON. A Windows *shutdown* kills the JVM without a save, and then only Minecraft's own
+  autosave is left.
+* **No memory cap.** schtasks has nothing like MemoryMax. -Xmx still limits the heap, but the
+  operating system does not enforce a limit.
 """
 
 from __future__ import annotations
@@ -43,37 +40,36 @@ from niksnaks_hosting.shared.utils.constants import LAUNCHER_PID_FILE
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.remote.host import SshHost
 
-# A folder keeps `schtasks /Query` readable and makes this app's tasks removable as a set.
+# A separate folder keeps `schtasks /Query` readable and lets this app's tasks be removed
+# together.
 TASK_FOLDER = "Niksnaks-Hosting"
 
-# Written by the launcher, holding the wrapper's pid and the JVM's. Its absence is how
-# everything here knows the server is not running. Named alongside console.in and
-# console.log, because a copy of this app on the host reads it out of the same folder to
-# tell whether the launcher is still forwarding the inbox.
+# Written by the launcher, with its own pid and the JVM's. Without this file the server counts
+# as not running. The name is shared with console.in and console.log, because a copy of this
+# app on the host reads the file to see whether the launcher still passes the inbox on.
 PID_FILE = LAUNCHER_PID_FILE
 LAUNCHER = "niksnaks-run.ps1"
 
-# The stand-in for a FIFO. The launcher watches it and forwards new lines into the
-# running process, which is the only way to reach a Bedrock server's console on Windows.
+# Used in place of a FIFO. The launcher watches this file and sends new lines to the process.
+# For a Bedrock server on Windows this is the only way to reach the console.
 STDIN_FILE = "console.in"
 AUTOSTART_MARKER = "niksnaks-autostart"
 
-# RCON is bound to loopback on the host and reached down the SSH connection, so the port
-# only has to be free on that machine. It is derived from the server's own port, which is
-# already unique per machine, and needs no bookkeeping of its own.
+# The app reaches RCON through the SSH connection, so the port only has to be free on that
+# machine. It is worked out from the server's own port, which is already unique per machine.
 RCON_PORT_OFFSET = 10000
 RCON_PORT_BASE = 25580
 RCON_PORT_SPAN = 900
 
-# How long to wait for the launcher to say which process it started.
+# How long to wait for the launcher to write down which process it started.
 START_TIMEOUT = 60.0
 
 
 def win_quote(arg: str) -> str:
-    """Quote one argument the way the Microsoft C runtime parses them back.
+    """Quote one argument by the rules of the Microsoft C runtime.
 
-    Java's own argument parsing follows these rules, so this is what makes a modpack in
-    "C:\\Program Files\\..." start rather than fail with a file-not-found on "C:\\Program".
+    Java parses its arguments by these rules. Without the quotes, a modpack in "C:\\Program
+    Files\\..." fails with a file-not-found on "C:\\Program".
     """
     text = str(arg)
     if text and not any(c in text for c in ' \t\n\v"'):
@@ -86,8 +82,8 @@ def win_quote(arg: str) -> str:
             backslashes += 1
             continue
         if char == '"':
-            # Backslashes are only special immediately before a quote, where each pair
-            # becomes one and an odd one escapes the quote itself.
+            # Backslashes are only special right before a quote. Each pair becomes one there,
+            # and an odd one escapes the quote.
             out.append("\\" * (backslashes * 2 + 1))
             out.append('"')
         else:
@@ -143,19 +139,18 @@ class WindowsTaskService:
 
     @property
     def rcon_port(self) -> int:
-        """A console port that no other server on this host will pick.
+        """An RCON port that no other server on this host gets.
 
-        Derived from the server's own port, which the app already keeps unique per
-        machine -- two servers sharing one would not both start anyway. A hash of the
-        server id looks tidier and is wrong: fifty servers in a thousand-port window
-        collide about three quarters of the time, and a collision here is a console that
-        silently stops working on whichever server came up second.
+        Worked out from the server's own port, which the app already keeps unique per machine.
+        A hash of the server id does not work. With fifty servers in a range of a thousand
+        ports, two of them collide about 70% of the time, and the console of the second server
+        then stops working without a message.
         """
         server_port = self._server_port()
         if server_port:
             offset = server_port + RCON_PORT_OFFSET
             return offset if offset < 65536 else server_port - RCON_PORT_OFFSET
-        # No properties file yet: fall back to something stable for this server.
+        # There is no properties file yet, so use a fixed port for this server.
         return RCON_PORT_BASE + zlib.crc32(self.server_id.encode("utf-8")) % RCON_PORT_SPAN
 
     def _server_port(self) -> int:
@@ -172,12 +167,11 @@ class WindowsTaskService:
         return self.host.run(["schtasks", *args], timeout=timeout)
 
     def _register_task(self, description: str, at_startup: bool) -> None:
-        """Hand the definition to the Task Scheduler, replacing whatever was there.
+        """Register the definition with the Task Scheduler, replacing the old one.
 
-        Shared by write_unit and enable_autostart, which both need the same S4U-then-
-        interactive-token fallback: S4U lets a task start without anyone being logged
-        in, but registering one needs a privilege some accounts do not have. Falling
-        back to an interactive token still works, just only while the user is signed in.
+        write_unit and enable_autostart both use this. S4U lets a task start without anyone
+        logged in, but registering one needs a right that some accounts do not have. The
+        fallback is an interactive token, which only works while the user is signed in.
         """
         xml_path = f"{self.ops.script_dir(self.host)}/{self.unit}.xml"
         remote = self.host.path(xml_path)
@@ -186,8 +180,8 @@ class WindowsTaskService:
             result = None
             for interactive in (False, True):
                 xml = self._task_xml(description, at_startup, interactive=interactive)
-                # schtasks reads a task definition as UTF-16, and answers a UTF-8 one
-                # with a parse error that names nothing useful.
+                # schtasks reads a task definition as UTF-16. For UTF-8 it gives a parse error
+                # without a useful message.
                 remote.write_bytes(b"\xff\xfe" + xml.encode("utf-16-le"))
                 result = self._schtasks("/Create", "/TN", self.task, "/XML", self.ops.to_native(xml_path), "/F")
                 if result.ok:
@@ -205,11 +199,10 @@ class WindowsTaskService:
 
     # --------------------------------------------------------------- installation
     def write_unit(self, description: str, exec_args: list[str], ram_mb: int) -> None:
-        """Describe the server to the Task Scheduler, replacing whatever was there.
+        """Define the server in the Task Scheduler, replacing the old definition.
 
-        ram_mb is deliberately unused: -Xmx is already in exec_args, and a Scheduled Task
-        has nothing corresponding to systemd's MemoryMax. Capping it here would mean
-        lying about a limit that is not being enforced.
+        ram_mb is not used. -Xmx is already in exec_args, and a Scheduled Task has nothing
+        like systemd's MemoryMax.
         """
         self._bedrock = None
         self._ensure_rcon()
@@ -243,20 +236,18 @@ class WindowsTaskService:
             marker.write_text("1")
         else:
             marker.unlink(missing_ok=True)
-        # The trigger lives in the task definition, so the task has to be written again
-        # in full -- and without the caller's description, that rewrite would overwrite
-        # whatever write_unit last put there with this.unit's raw id.
+        # The trigger is part of the task definition, so the whole task is written again. The
+        # caller passes the description, or this would replace it with the server's id.
         if self.host.path(self.launcher_path).is_file():
             self._register_task(description or self.unit, enabled)
 
     # -------------------------------------------------------------------- control
     def start(self) -> None:
-        # The caller's own idea of whether this is running can be wrong -- a missed
-        # poll, an app restart that never got to adopt it -- and MultipleInstancesPolicy
-        # means schtasks /Run silently does nothing for a task that is already going. If
-        # both of those happen together, wiping the pid file first is exactly what turns
-        # a live server invisible: nothing rewrites it, and the JVM is still running with
-        # no evidence left pointing at it. Trust the task itself before touching anything.
+        # The caller may think the server is stopped while it runs, after a missed poll or a
+        # restart of the app. MultipleInstancesPolicy makes schtasks /Run do nothing for a
+        # task that is already running. If the pid file was deleted first, nothing would write
+        # it again, and the running server could no longer be found. So ask the task itself
+        # before touching anything.
         if self.state().active:
             return
         self.host.path(self.log_path).write_text("")
@@ -267,8 +258,8 @@ class WindowsTaskService:
             f"Could not start {self.unit} on {self.host.name}"
         )
 
-        # The task starts the launcher, which starts the JVM and only then writes down
-        # what it started. Nothing above should have to know that took a moment.
+        # The task starts the launcher, which starts the JVM and then writes the pid file.
+        # That takes a moment, so wait for it here.
         deadline = time.monotonic() + START_TIMEOUT
         saw_launcher = False
         while time.monotonic() < deadline:
@@ -281,23 +272,22 @@ class WindowsTaskService:
             saw_launcher = saw_launcher or bool(wrapper)
             time.sleep(0.5)
 
-        # Silence here used to be read as success: the caller went on to treat the
-        # server as running, and only found out otherwise from a misleading "stopped
-        # on its own" a few seconds later. Say what actually happened instead.
+        # The pid file did not appear, so report what happened. This used to count as success,
+        # and a few seconds later the app said that the server had "stopped on its own".
         tail = self.read_console_tail(20).strip()
         if tail:
             detail = _("its last output was:\n{}").format(tail)
         elif saw_launcher:
             detail = _("it wrote nothing to its log, so the server program never got as far as starting")
         else:
-            detail = _("nothing was heard from its launcher -- check that PowerShell may run scripts there")
+            detail = _("its launcher did not respond. Check that PowerShell may run scripts there")
         raise SshError(_("The server did not start on {}: {}").format(self.host.name, detail))
 
     def stop(self) -> None:
-        """Ask for a clean shutdown first, and only then insist.
+        """Ask for a clean stop first, and end the task only when that fails.
 
-        There is no ExecStop here, so the save has to be requested over the console and
-        waited for. Ending the task straight away would be the same as pulling the plug.
+        There is no ExecStop, so the save has to be requested through the console. Ending the
+        task directly would kill the server without a save.
         """
         asked = False
         try:
@@ -351,12 +341,11 @@ class WindowsTaskService:
             pass
 
     def send_console(self, line: str) -> None:
-        """Type a line into the server, whichever way this one listens.
+        """Send a line to the server, over RCON or through the inbox file.
 
-        RCON is preferred for a Java server: it is immediate and it answers back. Bedrock
-        does not speak it at all, so for those -- and whenever RCON is not up yet, which
-        includes an adopted server on its first run -- the line goes into the file the
-        launcher is feeding to the process's stdin.
+        A Java server uses RCON, which is immediate and returns an answer. Bedrock has no
+        RCON, so its lines go into the file that the launcher passes on to stdin. The file is
+        also used while RCON is not up, for example during an adopted server's first run.
         """
         text = line.strip()
         if not text:
@@ -371,16 +360,16 @@ class WindowsTaskService:
                     send_rcon(self.host, port, password, text)
                     return
                 except Exception:
-                    # Fall through: the file works even when the console port does not.
+                    # Continue below, because the file works even when the RCON port does not.
                     pass
 
         self._append_stdin(text)
 
     def _append_stdin(self, text: str) -> None:
-        """Add a line to the file the launcher forwards into the running process.
+        """Add a line to the file that the launcher passes on to the process.
 
-        Appending rather than rewriting: the launcher tracks how far it has read, so a
-        second command sent before the first was picked up must not overwrite it.
+        The line is appended, because the launcher remembers how far it has read. Overwriting
+        would lose an earlier command that was not read yet.
         """
         path = self.host.path(self.stdin_path)
         try:
@@ -392,12 +381,10 @@ class WindowsTaskService:
         path.write_bytes(existing + text.encode("utf-8") + b"\n")
 
     def send_console_file(self, line: str) -> None:
-        """Type into a server in this folder that this task did not start.
+        """Send a line to a server in this folder that this task did not start.
 
-        Straight to the inbox, never RCON: the console port belongs to a server this
-        task launched and configured, and a process something else started is not
-        listening on it -- but it is watching this file, because it is the same file
-        this app's launcher would be watching.
+        This uses the inbox and never RCON. Our RCON port belongs to a server this task
+        started, while the copy of this app that started the other one watches the inbox.
         """
         text = line.strip()
         if text:
@@ -407,11 +394,11 @@ class WindowsTaskService:
         try:
             return self._tasklist(int(pid)) is not None
         except Exception:
-            # Losing the link is not evidence the process has gone.
+            # A lost connection does not mean that the process has ended.
             return True
 
     def _is_bedrock(self) -> bool:
-        """Whether this folder holds a Bedrock server, which has no RCON to speak to."""
+        """Whether this folder has a Bedrock server, which has no RCON."""
         if self._bedrock is None:
             try:
                 self._bedrock = self.host.path(f"{self.server_dir}/bedrock_server.exe").is_file()
@@ -427,14 +414,13 @@ class WindowsTaskService:
 
         row = self._tasklist(java)
         if row is None:
-            # The pid file is stale: the JVM is gone and the launcher never got to
-            # clean up, which is what a crash looks like.
+            # The pid file is old. The JVM is gone and the launcher did not clean up, as after
+            # a crash.
             return UnitState(active=False, status="dead", pid=0)
 
         name, memory, cpu = row
         if not self._is_ours(name, expected):
-            # A recycled pid must not be reported as the server. "Notepad is using 4GB"
-            # is a confusing way to find out a server died.
+            # Windows reuses pids, so check that this process is still the server.
             return UnitState(active=False, status="dead", pid=0)
 
         return UnitState(
@@ -446,13 +432,11 @@ class WindowsTaskService:
         )
 
     def follow_console(self, tail_lines: int = 0) -> Any:
-        """Stream the console log, replaying what is already in it first.
+        """Stream the console log, starting with what is already in it.
 
-        Get-Content -Wait prints the file and then keeps pace with it, which is what
-        `tail -F` does on the other side. With no *tail_lines* the whole file goes out,
-        which is right after a start because the log is truncated there; picking up a
-        server that was already running asks for a screenful of a file that may be days
-        long instead.
+        Get-Content -Wait prints the file and then follows it, like `tail -F`. Without
+        *tail_lines* the whole file is sent, which is right after a start because that empties
+        the log. For a server that was already running the caller asks for a screenful.
         """
         self.ops.sweep_scripts(self.host)
         window = f" -Tail {int(tail_lines)}" if tail_lines else ""
@@ -465,9 +449,8 @@ Get-Content -LiteralPath $log -Encoding utf8{window} -Wait"""
         return self.ops.open_script_stream(self.host, body)
 
     def read_console_tail(self, lines: int = 1000) -> str:
-        # SystemdService does this with `tail -n`, on the host; pulling the whole log
-        # over SFTP just to throw away everything but the last N lines locally is the
-        # same round trip paying for every byte a long-running server ever printed.
+        # Taken on the host, as SystemdService does with `tail -n`. Copying the whole log over
+        # SFTP to keep only the last lines would transfer everything the server ever printed.
         body = f"""$log = {ps_quote(self.ops.to_native(self.log_path))}
 if (Test-Path -LiteralPath $log) {{
     Get-Content -LiteralPath $log -Encoding utf8 -Tail {int(lines)}
@@ -479,12 +462,12 @@ if (Test-Path -LiteralPath $log) {{
         return result.stdout
 
     def foreign_process_pid(self) -> int:
-        """A JVM in this folder that this task did not start.
+        """The pid of a JVM in this folder that this task did not start, or 0.
 
-        Windows does not expose a process's working directory to another process, so this
-        matches on the command line instead -- which catches the far machine's own copy
-        of this app when it names the folder, and misses one that started the server with
-        purely relative arguments. It is a guard, not a guarantee.
+        Windows does not show a process's working directory to other processes, so this
+        matches on the command line. It finds a server from the host's own copy of this app
+        when the command line has the folder in it. It misses one that was started with
+        relative paths only.
         """
         _wrapper, mine, _name = self._read_pids()
         needle = self.ops.to_native(self.server_dir)
@@ -505,7 +488,7 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
 
     # ------------------------------------------------------------------- internals
     def _read_pids(self) -> tuple[int, int, str]:
-        """What the launcher wrote down: the wrapper, the JVM, and what the JVM is called."""
+        """What the launcher wrote: its own pid, the JVM's pid and the JVM's name."""
         try:
             raw = self.host.path(self.pid_path).read_text(errors="replace")
         except FileNotFoundError:
@@ -519,18 +502,18 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
 
     @staticmethod
     def _is_ours(running: str, expected: str) -> bool:
-        """Whether the process holding that pid is still the one that was started."""
+        """Whether the process with that pid is still the one that was started."""
         if expected:
             return running.strip().lower() == expected.strip().lower()
-        # Written by an older launcher, before the name was recorded: fall back to what
-        # a Minecraft server is normally called.
+        # An older launcher did not write the name, so compare with the usual names of a
+        # Minecraft server.
         return any(running.lower().startswith(known) for known in ("java", "bedrock_server"))
 
     def _tasklist(self, pid: int) -> tuple[str, int, float] | None:
-        """One process, asked for without spending a PowerShell start-up on it.
+        """Look up one process without starting PowerShell.
 
-        state() is polled every few seconds per running server, so this path stays a
-        plain command line. Only digits are interpolated into it.
+        state() runs every few seconds per running server, and PowerShell is slow to start.
+        Only digits go into this command line.
         """
         result = self.host.connection.run(
             f'cmd /c tasklist /FI "PID eq {int(pid)}" /FO CSV /NH /V', timeout=30
@@ -539,8 +522,7 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
             row = _split_csv(line.strip())
             if len(row) < 8 or as_int(row[1]) != int(pid):
                 continue
-            # Thousands separators are whatever the host's locale uses, so only the
-            # digits are trustworthy.
+            # The thousands separator depends on the host's locale, so keep only the digits.
             memory_kb = as_int("".join(c for c in row[4] if c.isdigit()))
             return row[0], memory_kb * 1024, _hms_seconds(row[7])
         return None
@@ -554,10 +536,10 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
         return port or self.rcon_port, config.get("rcon.password", "")
 
     def _ensure_rcon(self) -> None:
-        """Turn the console on, once, before the server is next started.
+        """Turn RCON on in server.properties before the next start.
 
-        An adopted server was created without this, so it only gains a working console
-        after one restart -- which is the moment this runs.
+        An adopted server was made without RCON, so it gets a working console after one
+        restart.
         """
         from niksnaks_hosting.shared.backend.config_manager import ConfigManager
 
@@ -578,40 +560,34 @@ foreach ($row in $rows) {{ Write-Output $row.ProcessId }}"""
                 config.set_value("rcon.password", secrets.token_hex(16))
                 changed = True
             if not config.get("broadcast-rcon-to-ops", ""):
-                # Otherwise every command this app sends is announced to everyone
-                # playing, which is startling rather than useful.
+                # Otherwise every command this app sends is shown to all players.
                 config.set_value("broadcast-rcon-to-ops", "false")
                 changed = True
             if changed:
                 config.save()
             self._restrict_rcon_to_loopback(config.get_int("rcon.port", 0) or self.rcon_port)
         except Exception:
-            # A server whose properties file does not exist yet is written by the first
-            # run; the console simply starts working the time after that.
+            # A new server only writes its properties file during the first run. RCON then
+            # works from the second start.
             pass
 
     def _restrict_rcon_to_loopback(self, port: int) -> None:
-        """Block the RCON port from anything that is not this machine.
+        """Block the RCON port for every other machine.
 
-        Turning RCON on opens a console port. This app only ever reaches it through the
-        SSH connection, which arrives at the server as a connection from 127.0.0.1, but
-        that says nothing about who else can reach it: RCON is served on whatever
-        address the server itself is bound to, and that has to stay open or players
-        could not connect. So the bind address cannot be narrowed without taking the
-        server off the network, and a firewall rule is the lever that is left. Windows
-        does not evaluate loopback traffic against firewall rules at all, so a rule
-        blocking the port from every remote address shuts out the network while leaving
-        the SSH tunnel's own connection untouched.
+        This app reaches RCON through the SSH connection, which arrives as 127.0.0.1. But RCON
+        listens on the same address as the server, and that has to stay open for players. A
+        firewall rule can close only this port. Windows does not apply firewall rules to
+        loopback traffic, so a rule that blocks every remote address does not affect the SSH
+        tunnel.
 
-        Adding a rule needs Administrator, which the account this app logs in as often
-        is not. That failure is recorded rather than swallowed: the password guarding
-        the port is 128 bits of randomness, so an exposed port is not an emergency, but
-        it is not something to find out about by accident either.
+        Adding a rule needs Administrator rights, which the login account often lacks. That
+        failure is reported to the user. The password on the port has 128 bits of randomness,
+        so an open port is not an emergency, but the user should know about it.
         """
         if not port:
             return
-        # -ErrorAction Stop, so a denied rule raises rather than being reported as
-        # success by a cmdlet that writes a non-terminating error and carries on.
+        # -ErrorAction Stop makes a refused rule raise. The cmdlet would otherwise print an
+        # error, carry on and count as a success.
         script = f"""$name = {ps_quote(self.firewall_rule)}
 Remove-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue | Out-Null
 New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Block -Protocol TCP `
@@ -624,24 +600,23 @@ New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Block -Protoco
             self._warnings.append(
                 _(
                     "The remote console port {port} on {host} could not be closed to the "
-                    "network -- that needs an administrator account. It is guarded by a "
+                    "network, because that needs an administrator account. It is guarded by a "
                     "long random password, but if {host} is reachable from the internet, "
                     "consider blocking port {port} on it yourself."
                 ).format(port=int(port), host=self.host.name)
             )
 
     def _write_launcher(self, exec_args: list[str]) -> None:
-        """The script the task actually runs.
+        """The script that the task runs.
 
-        cmd does the redirection rather than .NET, which is not laziness: two async
-        stream handlers appending to one file interleave stdout and stderr in whatever
-        order the callbacks happen to fire, and a stack trace shuffled into the log
-        around the lines it belongs to is worse than useless.
+        cmd does the redirection and not .NET. With .NET, two asynchronous handlers would
+        write stdout and stderr to one file in the order they happen to run, which mixes a
+        stack trace with other lines.
 
-        The script also stands in for the FIFO the Linux side gets from systemd: it
-        watches console.in and feeds new lines to the process's stdin. Java servers are
-        normally driven over RCON instead, but Bedrock has no RCON at all, and this is
-        the only way to say "stop" to one on Windows and have the world saved.
+        The script also replaces the FIFO that systemd gives a Linux server. It watches
+        console.in and sends new lines to the process's stdin. Java servers normally use RCON,
+        but for Bedrock this is the only way to send "stop" on Windows and have the world
+        saved.
         """
         native_dir = self.ops.to_native(self.server_dir)
         native_log = self.ops.to_native(self.log_path)
@@ -658,8 +633,8 @@ Set-Location -LiteralPath $dir
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $env:ComSpec
-# /s /c makes cmd strip exactly the outer pair of quotes, which is the only form that
-# survives a command line where the program path is itself quoted.
+# With /s /c, cmd removes only the outer pair of quotes. The program path has quotes of its
+# own, and no other form keeps those.
 $psi.Arguments = '/s /c "' + {ps_quote(inner)} + '"'
 $psi.WorkingDirectory = $dir
 $psi.UseShellExecute = $false
@@ -678,9 +653,8 @@ for ($i = 0; $i -lt 150; $i++) {{
     }} catch {{
         $kids = @()
     }}
-    # Not simply the first child: cmd starts conhost.exe alongside a console program,
-    # and taking whichever turned up first would have this app watching the console
-    # window's host process instead of the server -- intermittently, which is worse.
+    # Not always the first child. cmd also starts conhost.exe next to a console program,
+    # and either of the two can come first.
     $match = @($kids | Where-Object {{ $_.Name -ieq $wanted }})
     if ($match.Count -eq 0) {{
         $match = @($kids | Where-Object {{ $_.Name -ine 'conhost.exe' }})
@@ -693,24 +667,21 @@ for ($i = 0; $i -lt 150; $i++) {{
     Start-Sleep -Milliseconds 200
 }}
 
-# The image name goes in the file too. Windows hands pid numbers back out quickly, and
-# without something to compare against, a recycled pid would have this app reporting
-# whatever program inherited it as the server. Recording what was actually started beats
-# assuming it must have been called java.
+# The file also gets the image name. Windows reuses pids quickly, and without a name to
+# compare, the app could take another program with the same pid for the server.
 $record = $proc.Id.ToString() + ' ' + $javaPid.ToString() + ' ' + $javaName
 Set-Content -LiteralPath $pidFile -Value $record -Encoding ascii -Force
 
-# Instead of WaitForExit: watch console.in and forward whatever appears to the process.
-# The file is opened with FileShare.ReadWrite every pass so the app can keep appending
-# to it while this holds it open, and $offset is how much has already been sent -- a
-# command must not be delivered twice because the file still contains it.
+# Until the process ends, watch console.in and send new lines to it. The file is opened
+# with FileShare.ReadWrite, so the app can add to it at the same time. $offset is how much
+# has been sent already, so no command is sent twice.
 $offset = 0
 while (-not $proc.HasExited) {{
     try {{
         $share = [IO.FileShare]::ReadWrite
         $stream = [IO.File]::Open($inFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, $share)
         try {{
-            # start() empties the file, so a shorter file means a new run, not a rewind.
+            # start() empties the file, so a shorter file means a new run.
             if ($stream.Length -lt $offset) {{ $offset = 0 }}
             if ($stream.Length -gt $offset) {{
                 $stream.Position = $offset
@@ -727,8 +698,8 @@ while (-not $proc.HasExited) {{
             $stream.Dispose()
         }}
     }} catch {{
-        # A locked or missing file is a reason to try again in a moment, never a reason
-        # to stop watching: the server itself is perfectly healthy.
+        # The file can be locked or missing for a moment. Try again on the next pass, because
+        # the server is still running.
     }}
     Start-Sleep -Milliseconds 250
 }}
@@ -748,8 +719,8 @@ exit $proc.ExitCode
         trigger = "<BootTrigger><Enabled>true</Enabled></BootTrigger>" if at_startup else ""
         logon = "InteractiveToken" if interactive else "S4U"
 
-        # ExecutionTimeLimit PT0S means "no limit"; the default is three days, after
-        # which the Task Scheduler would quietly kill a server that had been up too long.
+        # PT0S means "no limit". The default is three days, after which the Task Scheduler
+        # would kill the server.
         return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -795,7 +766,7 @@ exit $proc.ExitCode
 
 
 def _split_csv(line: str) -> list[str]:
-    """tasklist /FO CSV, which quotes every field and escapes nothing else."""
+    """Parse tasklist /FO CSV, which quotes every field and escapes nothing."""
     fields: list[str] = []
     current: list[str] = []
     in_quotes = False
@@ -812,7 +783,7 @@ def _split_csv(line: str) -> list[str]:
 
 
 def _hms_seconds(value: str) -> float:
-    """tasklist reports CPU time as 0:01:23, and as N/A when it does not know."""
+    """Parse tasklist's CPU time, which looks like 0:01:23, or N/A when unknown."""
     parts = value.strip().split(":")
     if len(parts) != 3:
         return 0.0

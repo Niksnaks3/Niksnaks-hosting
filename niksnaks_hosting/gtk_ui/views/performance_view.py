@@ -173,14 +173,14 @@ class PerformanceView(Gtk.Box):
             return
         process = stats.process
 
-        # Bedrock Dedicated Server never logs the tick-lag line the TPS reading is
-        # derived from, so that card would only ever show a made-up 20 t/s.
+        # Bedrock Dedicated Server never logs the lag line that the TPS value comes from, so
+        # the card would always show 20.
         bedrock = process.is_bedrock
         self._tps_title.set_visible(not bedrock)
         self._tps_card.set_visible(not bedrock)
 
-        # Its memory ceiling is imposed by the OS rather than a JVM heap, but it is a
-        # real ceiling either way, so the gauge means the same thing.
+        # The operating system limits its memory, not a JVM heap. It is still a hard limit, so
+        # the gauge means the same.
         self._ram_card.set_subtitle(_("Memory Limit Used") if bedrock else _("Allocated RAM Consumed"))
         self._ram_alloc_row.set_title(_("Memory Limit") if bedrock else _("RAM Allocation"))
 

@@ -18,7 +18,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("NIKSNAKS_HOSTING_DATA_DIR", _TMP.name)
 
@@ -35,7 +35,7 @@ from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR  # noqa: E402
 
 
 class FakeServer:
-    """The parts of subprocess.Popen a stop uses: a server that exits when it is told to."""
+    """The parts of subprocess.Popen that a stop uses, for a server that exits when it is told to."""
 
     def __init__(self) -> None:
         self.pid = 4242
@@ -104,7 +104,7 @@ class StopTests(unittest.TestCase):
         self.assertFalse(fake.killed)
 
     def test_stop_and_wait_waits_out_a_stop_already_under_way(self):
-        # The Stop button was pressed a moment ago; now the app is closing.
+        # The Stop button was pressed just before the app closes.
         process, fake = fake_running_server(ServerStatus.STOPPING)
         threading.Timer(1.0, fake.exited.set).start()
 
@@ -116,7 +116,7 @@ class StopTests(unittest.TestCase):
         self.assertTrue(fake.exited.is_set())
         self.assertFalse(fake.killed)
         self.assertEqual(process.status, ServerStatus.STOPPED)
-        # The stop the button sent is not sent a second time.
+        # The stop from the button is not sent a second time.
         self.assertEqual(fake.stdin.getvalue(), "")
 
 
@@ -125,7 +125,7 @@ class StoppingServerTests(unittest.TestCase):
 
     def setUp(self):
         self.manager = ServerManager()
-        # Known to this manager only: servers.json is shared with the other tests.
+        # Only this manager knows it, because the other tests use the same servers.json.
         self.root = Path(tempfile.mkdtemp(dir=_TMP.name))
         self.info = ServerInfo({"id": str(uuid.uuid4()), "name": "Big pack", "path": str(self.root)})
         self.manager._servers[self.info.id] = self.info
@@ -161,8 +161,8 @@ class StoppingServerTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (self.root / BACKUPS_DIR).iterdir()), [archive.name])
 
     def test_it_still_counts_as_running(self):
-        # The window backs a server up when it leaves this list, and quitting closes on
-        # one that is not in it.
+        # The window backs up a server when it leaves this list, and quitting treats a server
+        # that is not in it as stopped.
         self.assertIn(self.info.id, self.manager.get_running_server_ids())
         self.assertIn(self.info.id, self.manager.get_running_local_server_ids())
         self.assertTrue(self.manager.is_any_local_server_running())
@@ -192,9 +192,9 @@ class ConsoleOutputTests(unittest.TestCase):
             self.assertEqual(console_text("plain"), "plain")
 
     def test_output_that_is_not_utf8_does_not_stop_the_console(self):
-        # A stand-in server: what Bedrock or Java 18+ prints (UTF-8), what an older Java
-        # server on Windows prints (the ANSI code page), bytes that are neither, and then
-        # the line that says it is up.
+        # A stand-in server. It prints UTF-8 like Bedrock and Java 18+, the ANSI code page
+        # like an older Java server on Windows, bytes that are neither, and then the line that
+        # says it is up.
         child = (
             "import sys\n"
             "out = sys.stdout.buffer\n"

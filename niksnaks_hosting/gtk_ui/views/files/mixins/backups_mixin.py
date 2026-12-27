@@ -240,7 +240,7 @@ class BackupsMixin:
         dialog.set_heading(_("Restore backup?"))
 
         is_full = is_full_backup(zp)
-        body_text = _("Restore “{}”?\n\n").format(zp.name)
+        body_text = _("Restore \"{}\"?\n\n").format(zp.name)
         if is_full:
             body_text += _(
                 "WARNING: This is a full backup. Restoring it will"
@@ -286,8 +286,8 @@ class BackupsMixin:
             return
         self._backup_busy = True
 
-        # A restore unpacks the archive and then copies a world into place, which runs
-        # long enough on a big world that a toast alone looks like nothing is happening.
+        # A restore unpacks the archive and then copies the world, which takes long for a big
+        # one, so show a progress bar.
         progress = ProgressDialog(
             _("Restoring backup"),
             detail=zp.name,

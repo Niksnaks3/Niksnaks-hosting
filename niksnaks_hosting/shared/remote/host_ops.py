@@ -1,14 +1,13 @@
-"""What a host understands, so nothing above has to know which kind it is.
+"""The commands that differ between a Linux host and a Windows host.
 
-SshHost objects are built at startup from hosts.json, before any connection exists --
-the app has to boot with hosts that are switched off. So the far machine's operating
-system cannot be known at construction time, which rules out subclassing SshHost. A
-strategy object is swapped in on first connect instead, and every place that used to
-build a POSIX command inline asks it instead.
+SshHost objects are made at startup from hosts.json, before any connection, because the app
+must start while hosts are switched off. The platform is unknown at that point, so SshHost
+cannot have a subclass per platform. It gets one of the classes below on first connect, and
+code that needs a platform's command asks that object.
 
-The rule for paths: RemotePath is always POSIX, because SFTP is POSIX even on Windows --
-OpenSSH's SFTP server answers /C:/Users/nik for a home directory. to_native() is applied
-only where a path enters a command line, which is a small and enumerable set.
+A RemotePath is always POSIX, because SFTP is POSIX even on Windows. OpenSSH's SFTP server
+returns /C:/Users/nik for a home folder. to_native() is used only where a path goes into a
+command line.
 """
 
 from __future__ import annotations
@@ -28,19 +27,19 @@ if TYPE_CHECKING:
 PLATFORM_POSIX = "posix"
 PLATFORM_WINDOWS = "windows"
 
-# Where a Windows host keeps the throwaway scripts this app runs, relative to the login
-# user's home. Under the account itself, so nothing here ever needs privileges.
+# Where the app puts its temporary scripts on a Windows host, relative to the login user's
+# home, so no extra privileges are needed.
 WINDOWS_SCRIPT_DIR = "niksnaks-hosting/tmp"
 
-# Bedrock is published for x64 only -- there is no ARM build for either platform.
+# Bedrock is published for x64 only. There is no ARM build for either platform.
 BEDROCK_ARCHES = {"x86_64", "AMD64", "amd64", "x64"}
 
 
 class HostOps(ABC):
-    """Everything that is spelled differently on one machine than another."""
+    """Everything that differs per platform."""
 
     platform: str = PLATFORM_POSIX
-    # The name Adoptium knows this platform by, and what its java binary is called.
+    # Adoptium's name for this platform, and the name of its java binary.
     java_os_name: str = "linux"
     java_binary: str = "java"
     bedrock_binary: str = "bedrock_server"
@@ -53,32 +52,32 @@ class HostOps(ABC):
 
     @abstractmethod
     def which(self, host: SshHost, program: str) -> str:
-        """Where a program is, in the spelling a command line wants. Empty if absent."""
+        """Where a program is, written for a command line. Empty if it is missing."""
 
     @abstractmethod
     def home(self, host: SshHost) -> str:
-        """The login user's home directory, as a POSIX path."""
+        """The login user's home folder, as a POSIX path."""
 
     # ---------------------------------------------------------------------- paths
     def to_native(self, path: Any) -> str:
-        """A POSIX path in the spelling this host's own command line expects."""
+        """A POSIX path, written the way this host's command line expects."""
         return str(path)
 
     # ------------------------------------------------------------------- transfer
     @abstractmethod
     def download_command(self, host: SshHost, url: str, dest: str, user_agent: str = "") -> str:
-        """A command that fetches *url* to the POSIX path *dest*, ready to stream."""
+        """A command that downloads *url* to the POSIX path *dest*, for use with stream()."""
 
     def bedrock_command(self, server_dir: str, binary: str) -> list[str]:
-        """How to launch the Bedrock server, which is not simply its own path everywhere."""
+        """How to launch the Bedrock server. On some platforms this needs more than its path."""
         return [binary]
 
     @abstractmethod
     def extract_archive(self, host: SshHost, archive: str, dest: str, timeout: float | None = None) -> CommandResult:
-        """Unpack an archive into a folder, both given as POSIX paths."""
+        """Unpack an archive into a folder. Both are POSIX paths."""
 
     def make_executable(self, host: SshHost, path: str) -> None:
-        """Windows has no execute bit, so this is a no-op there."""
+        """Make files executable. Windows has no execute bit, so this does nothing there."""
 
     @abstractmethod
     def remove_tree(self, host: SshHost, path: str) -> None: ...
@@ -88,18 +87,18 @@ class HostOps(ABC):
         """Move *work*/new into *root* file by file, and the files it replaces into *work*/old.
 
         Folders are merged, and a top-level name in *keep* that *root* already has is left
-        alone. Exit status 0: done. 1: failed, and every move was undone. 2: the undo failed
-        too, and *work* holds old files, so it has to stay.
+        alone. Exit status 0 means done. 1 means it failed and every move was undone. 2 means
+        the undo failed too, and *work* has old files, so it has to stay.
         """
 
     # --------------------------------------------------------------- capabilities
     @abstractmethod
     def requirements(self, host: SshHost) -> list[str]:
-        """What this host is missing before it can run a server. Empty means ready."""
+        """What this host still needs before it can run a server. Empty means ready."""
 
     @abstractmethod
     def ensure_service_manager(self, host: SshHost) -> tuple[bool, str]:
-        """Whether servers here will outlive the SSH session, and why not if they will not."""
+        """Whether servers here keep running after the SSH session ends, and the reason if not."""
 
     @abstractmethod
     def service(self, host: SshHost, server_id: str, server_dir: str) -> RemoteService: ...
@@ -109,28 +108,28 @@ class HostOps(ABC):
 
     @abstractmethod
     def default_data_dir(self, host: SshHost) -> str:
-        """Where a copy of this app installed on that machine keeps its own data."""
+        """Where a copy of this app on that machine keeps its data."""
 
     # ------------------------------------------------------------------ key login
     @abstractmethod
     def append_authorized_key(self, host: SshHost, public_line: str) -> None:
-        """Add one key to the login user's authorized_keys, exactly once."""
+        """Add one key to the login user's authorized_keys, once."""
 
     def append_admin_authorized_key(self, host: SshHost, public_line: str) -> bool:
-        """The second place a key may have to go. Only Windows has one; False elsewhere."""
+        """The second place a key may have to go. Only Windows has one, so this is False elsewhere."""
         return False
 
     @abstractmethod
     def revoke_authorized_key(self, host: SshHost, public_line: str) -> bool:
-        """Take this app's key back off, wherever it was put."""
+        """Remove this app's key from every place it was put."""
 
 
 # ===========================================================================  POSIX
 class PosixOps(HostOps):
-    """Linux and the BSDs: systemd user units, a FIFO for stdin, POSIX paths throughout.
+    """Linux and the BSDs: systemd user units, a FIFO for stdin, POSIX paths.
 
-    Every command builder here is deliberately byte-identical to what SshHost used to
-    build inline. Any drift would quietly change paths already written into servers.json.
+    The commands here must stay byte for byte the same as before. A change could alter paths
+    that are already saved in servers.json.
     """
 
     platform = PLATFORM_POSIX
@@ -181,10 +180,10 @@ class PosixOps(HostOps):
         host.run(["chmod", "+x", path], timeout=20)
 
     def bedrock_command(self, server_dir: str, binary: str) -> list[str]:
-        """Bedrock ships its own shared libraries and looks for them beside itself.
+        """Bedrock has its own shared libraries and looks for them in its folder.
 
-        Without LD_LIBRARY_PATH the server exits immediately with a linker error about
-        libCrypto, which reads like a broken download rather than a missing variable.
+        Without LD_LIBRARY_PATH the server exits at once with a linker error about libCrypto,
+        which looks like a broken download.
         """
         return ["env", f"LD_LIBRARY_PATH={server_dir}", binary]
 
@@ -240,14 +239,13 @@ class PosixOps(HostOps):
 
 # =========================================================================  Windows
 class WindowsOps(HostOps):
-    """Windows: Scheduled Tasks for supervision, RCON for console input, PowerShell for
-    anything carrying user data.
+    """Windows: Scheduled Tasks keep servers running, RCON takes console input, and PowerShell
+    scripts handle anything with user data.
 
-    Two rules earn their keep here. Never rely on the host's default shell -- OpenSSH for
-    Windows runs the command through whatever DefaultShell is set to, which may be
-    PowerShell, where %USERPROFILE% is a literal string -- so every command line starts
-    with `cmd /c`. And never build a command line out of user data: write a PowerShell
-    script over SFTP and run the file, which removes an entire class of quoting bug.
+    There are two rules. Every command line starts with `cmd /c`, because OpenSSH for Windows
+    uses whatever DefaultShell is set to, and in PowerShell %USERPROFILE% is plain text. And
+    user data never goes into a command line. It goes into a PowerShell script that is written
+    over SFTP and run as a file, which avoids quoting bugs.
     """
 
     platform = PLATFORM_WINDOWS
@@ -258,7 +256,7 @@ class WindowsOps(HostOps):
     # ---------------------------------------------------------------------- paths
     def to_native(self, path: Any) -> str:
         text = str(path)
-        # SFTP spells a drive as /C:/Users/nik; a command line wants C:\Users\nik.
+        # SFTP writes a drive as /C:/Users/nik. A command line needs C:\Users\nik.
         if re.match(r"^/[A-Za-z]:", text):
             text = text[1:]
         return text.replace("/", "\\")
@@ -267,14 +265,13 @@ class WindowsOps(HostOps):
     def run(
         self, host: SshHost, args: list[str], timeout: float = 120.0, cwd: Any = None
     ) -> CommandResult:
-        """Run a program with exactly the arguments given, and collect what it said.
+        """Run a program with exactly these arguments, and collect its output.
 
-        Deliberately not `& 'prog' 'arg'`: PowerShell builds the native command line
-        itself there, and 5.1 passes an embedded double quote through unescaped, so an
-        argument containing one arrives at the program with the quotes eaten. Which
-        version does what changed again in 7.3, so there is no spelling that is correct
-        everywhere. Handing .NET a command line quoted the way the C runtime parses it
-        removes PowerShell from the question entirely.
+        This does not use `& 'prog' 'arg'`. PowerShell then builds the command line itself,
+        and 5.1 does not escape a double quote inside an argument, so the program receives it
+        without the quotes. 7.3 changed this again, so no form is right on every version.
+        Passing .NET a command line that is quoted by the C runtime's rules works on all of
+        them.
         """
         if not args:
             return CommandResult(0, "", "")
@@ -292,8 +289,8 @@ $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
 $psi.CreateNoWindow = $true
 $proc = [System.Diagnostics.Process]::Start($psi)
-# Both streams are read at once. Waiting on one and then the other deadlocks the moment
-# a program fills the pipe it is not being read from, which a Forge installer does.
+# Read both streams at the same time. Reading them one after the other deadlocks when a
+# program fills the pipe that is not being read, as a Forge installer does.
 $outTask = $proc.StandardOutput.ReadToEndAsync()
 $errTask = $proc.StandardError.ReadToEndAsync()
 $proc.WaitForExit()
@@ -303,7 +300,7 @@ exit $proc.ExitCode"""
         return self.run_script(host, body, timeout=timeout)
 
     def which(self, host: SshHost, program: str) -> str:
-        # Only ever asked about names this app chose, so no user data reaches the line.
+        # Only called with names from this app, so no user data goes into the command.
         safe = re.sub(r"[^A-Za-z0-9_.-]", "", program)
         if not safe:
             return ""
@@ -315,20 +312,19 @@ exit $proc.ExitCode"""
         return ""
 
     def home(self, host: SshHost) -> str:
-        # The SFTP server's own answer, rather than a shell's: it is the spelling every
-        # RemotePath on this host will be built from, so it has to come from the same
-        # place. OpenSSH answers /C:/Users/nik.
+        # Ask the SFTP server and not a shell, because every RemotePath on this host is built
+        # from this path. OpenSSH returns /C:/Users/nik.
         try:
             return host.fs.normalize(".")
         except Exception:
             return f"/C:/Users/{host.credentials.username}"
 
     def account(self, host: SshHost) -> str:
-        """The logged-in account as Windows spells it, MACHINE\\user, asked for once.
+        """The login account as Windows writes it, MACHINE\\user, asked for once.
 
-        A Scheduled Task has to name the account it runs as, and the bare username is not
-        enough -- a local account and a domain account of the same name are different
-        principals, and registering the wrong one fails with nothing useful to say.
+        A Scheduled Task must name the account it runs as. The bare user name is not enough,
+        because a local and a domain account can have the same one. Registering the wrong
+        account fails without a useful message.
         """
         cached = getattr(host, "_windows_account", "")
         if cached:
@@ -347,20 +343,19 @@ exit $proc.ExitCode"""
         return f"{host.home}/{WINDOWS_SCRIPT_DIR}"
 
     def run_script(self, host: SshHost, body: str, timeout: float = 120.0) -> CommandResult:
-        """Write a PowerShell script over SFTP and run it, then take it away again.
+        """Write a PowerShell script over SFTP, run it, then delete it.
 
-        Going through a file rather than a command line is what makes paths with spaces,
-        ampersands and percent signs simply work. The preamble turns a missing program
-        into exit status 127, matching what a POSIX shell would have said, so callers
-        that check for it keep working on both platforms.
+        Paths with spaces, ampersands and percent signs work in a file without extra quoting.
+        The first lines of the script turn a missing program into exit status 127, the same as
+        a POSIX shell, so callers can check for it on both platforms.
         """
         folder = self.script_dir(host)
         host.path(folder).mkdir(parents=True, exist_ok=True)
         remote = f"{folder}/run-{uuid.uuid4().hex[:12]}.ps1"
 
         script = _POWERSHELL_PREAMBLE + body + "\n" + _POWERSHELL_EPILOGUE
-        # UTF-8 with a BOM: PowerShell 5.1 reads a BOM-less file as the system codepage,
-        # which mangles any non-ASCII path in it.
+        # UTF-8 with a BOM. PowerShell 5.1 reads a file without one in the system codepage,
+        # which breaks any non-ASCII path in it.
         host.path(remote).write_bytes(b"\xef\xbb\xbf" + script.encode("utf-8"))
 
         command = (
@@ -376,10 +371,10 @@ exit $proc.ExitCode"""
                 pass
 
     def open_script_stream(self, host: SshHost, body: str) -> Any:
-        """The same, for output that arrives over time. The script is left to be reaped.
+        """The same, for output that arrives over time. The script stays on the host.
 
-        A streamed script outlives this call by definition, so it cannot be deleted here.
-        They are small, they live in one folder, and the next start sweeps it.
+        It is still in use when this call returns, so it cannot be deleted here. The next
+        start removes old ones.
         """
         folder = self.script_dir(host)
         host.path(folder).mkdir(parents=True, exist_ok=True)
@@ -392,14 +387,12 @@ exit $proc.ExitCode"""
         )
 
     def sweep_scripts(self, host: SshHost, keep: int = 40) -> None:
-        """Throw away the outlived scripts that piled up, newest of each kind kept.
+        """Delete old scripts that could not be deleted right after use, and keep the newest of
+        each kind.
 
-        Covers every script this class leaves behind on purpose: a "stream-" script
-        outlives the call that wrote it because a console or a download is still
-        reading from the channel it started, and a "get-" download script outlives it
-        the same way -- download_command hands back a command line, not something
-        with a lifetime this class controls, so there is nowhere else to delete it
-        once the transfer finishes.
+        A "stream-" script is still in use after the call that wrote it, because a console or
+        a download reads from the channel it started. The same goes for a "get-" script.
+        download_command only returns a command line and does not know when the transfer ends.
         """
         try:
             folder = host.path(self.script_dir(host))
@@ -416,10 +409,9 @@ exit $proc.ExitCode"""
 
     # ------------------------------------------------------------------- transfer
     def download_command(self, host: SshHost, url: str, dest: str, user_agent: str = "") -> str:
-        """curl.exe ships with Windows 10 1803 and later; older ones fall back to .NET."""
-        # This script outlives the call that writes it -- the returned command line is
-        # run by the caller's own channel, so this is the only moment it will see
-        # before that download starts, and the only chance to clear out old ones.
+        """curl.exe comes with Windows 10 1803 and later. Older versions use .NET."""
+        # The caller runs the returned command line on its own channel, after this call. So
+        # old scripts are cleaned up here, before that download starts.
         self.sweep_scripts(host)
         folder = self.script_dir(host)
         host.path(folder).mkdir(parents=True, exist_ok=True)
@@ -447,9 +439,8 @@ if ($code -ne 0) {{
     }} else {{
         Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
     }}
-    # The fallback throws on failure, so reaching here means it worked -- but
-    # $LASTEXITCODE still holds the failed attempt's status, and the epilogue exits
-    # with it. Without this a successful download reports failure.
+    # The fallback throws when it fails, so here it has worked. $LASTEXITCODE still has the
+    # status of the failed first attempt, and the epilogue would exit with that.
     $global:LASTEXITCODE = 0
 }}"""
         host.path(remote).write_bytes(
@@ -461,7 +452,7 @@ if ($code -ne 0) {{
         )
 
     def extract_archive(self, host: SshHost, archive: str, dest: str, timeout: float | None = None) -> CommandResult:
-        """bsdtar reads zip as well as tar.gz, and ships with Windows 10 1803 and later."""
+        """bsdtar reads both zip and tar.gz, and comes with Windows 10 1803 and later."""
         body = f"""$archive = {ps_quote(self.to_native(archive))}
 $dest = {ps_quote(self.to_native(dest))}
 $code = 1
@@ -474,8 +465,8 @@ try {{
 if ($code -ne 0) {{
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dest)
-    # See download_command: a successful fallback has to clear the status the failed
-    # first attempt left behind, or the epilogue reports the archive as unreadable.
+    # Clear the status of the failed first attempt, as in download_command. Otherwise the
+    # epilogue reports the archive as unreadable.
     $global:LASTEXITCODE = 0
 }}"""
         return self.run_script(host, body, timeout=timeout or 900)
@@ -499,9 +490,8 @@ if ($code -ne 0) {{
             missing.append(_("Windows PowerShell, which this app uses to run everything else"))
         if not self.which(host, "schtasks"):
             missing.append(_("the Task Scheduler, to keep servers running after you disconnect"))
-        # No separate curl requirement: download_command falls back to
-        # Invoke-WebRequest when curl.exe is missing, so PowerShell being present is
-        # already sufficient and is checked above.
+        # curl.exe is not required, because download_command uses Invoke-WebRequest without
+        # it. PowerShell is enough, and that is checked above.
         return missing
 
     def ensure_service_manager(self, host: SshHost) -> tuple[bool, str]:
@@ -530,13 +520,12 @@ if ($code -ne 0) {{
             )
 
     def append_admin_authorized_key(self, host: SshHost, public_line: str) -> bool:
-        """OpenSSH's stock config sends administrators somewhere else entirely.
+        """The file where OpenSSH on Windows looks for administrators' keys.
 
-        The shipped sshd_config ends with a Match Group administrators block pointing at
-        C:\\ProgramData\\ssh\\administrators_authorized_keys, and for those accounts the
-        profile file is ignored outright. That file needs its ACLs set by SID -- the
-        Administrators group is renamed on localised Windows, so matching by name fails
-        on exactly the machines this is meant to help.
+        The default sshd_config ends with a Match Group administrators block that points at
+        C:\\ProgramData\\ssh\\administrators_authorized_keys. For those accounts the file in
+        the profile is ignored. The ACLs of this file are set by SID, because the
+        Administrators group has another name on a localised Windows.
         """
         check = self.run_script(host, _ADMIN_CHECK_BODY, timeout=30)
         if "admin" not in check.stdout.lower():
@@ -548,9 +537,9 @@ if ($code -ne 0) {{
 
 
 # ==================================================================  PowerShell bits
-# Native commands must not be turned into terminating errors by PowerShell 7.3's
-# preference, or a server that writes a warning to stderr would look like a failure. A
-# genuinely missing program still throws, and is reported as 127 to match a POSIX shell.
+# PowerShell 7.3 has a preference that turns a failing native command into a terminating
+# error. It is switched off, or a server that writes a warning to stderr would look like a
+# failure. A missing program still raises, and is reported as 127 to match a POSIX shell.
 _POWERSHELL_PREAMBLE = """$ErrorActionPreference = 'Continue'
 if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
     $PSNativeCommandUseErrorActionPreference = $false
@@ -570,7 +559,7 @@ exit $LASTEXITCODE
 
 
 def ps_quote(value: Any) -> str:
-    """A PowerShell single-quoted literal. Nothing inside one is expanded but a quote."""
+    """A PowerShell literal in single quotes. Only a quote inside it needs escaping."""
     return "'" + str(value).replace("'", "''") + "'"
 
 
@@ -589,18 +578,16 @@ _UTF8_NO_BOM = "(New-Object System.Text.UTF8Encoding($false))"
 
 
 def _authorized_key_body(public_line: str, admin: bool) -> str:
-    """Add one key, exactly once, in a file sshd will actually read.
+    """Add one key, once, to a file that sshd reads.
 
-    Every write goes through [System.IO.File] with an explicit no-BOM UTF-8 encoding,
-    on purpose. PowerShell 5.1's > and Out-File default to UTF-16LE and Add-Content to
-    the system codepage; sshd silently ignores an authorized_keys file that starts with
-    a BOM, and the resulting auth failure explains nothing at all. -Encoding ascii
-    avoids the BOM too, but Get-Content substitutes '?' for anything outside ASCII, so
-    reading a file back and rewriting it -- which this does, to append idempotently --
-    would permanently mangle a pre-existing key whose comment has a non-ASCII byte in
-    it. UTF-8 without a BOM satisfies sshd and round-trips everything else untouched.
-    Read-modify-write happens in one invocation so the duplicate check cannot race the
-    append.
+    Every write uses [System.IO.File] with UTF-8 without a BOM. In PowerShell 5.1, > and
+    Out-File write UTF-16LE and Add-Content uses the system codepage. sshd ignores an
+    authorized_keys file that starts with a BOM and does not say so. -Encoding ascii has no
+    BOM, but Get-Content then replaces every non-ASCII character with '?'. This function reads
+    the file and writes it back, so that would damage an existing key with such a character in
+    its comment.
+
+    Reading, checking and writing happen in one call, so two runs cannot both add the key.
     """
     if admin:
         target = "($env:ProgramData + '\\ssh\\administrators_authorized_keys')"
@@ -625,15 +612,15 @@ if ($lines -notcontains $key) {{
 
 
 def _revoke_key_body(public_line: str) -> str:
-    """Take the key out of both files it could be in.
+    """Remove the key from both files it can be in.
 
-    Each element of the list is parenthesized because PowerShell binds the comma tighter
-    than +: without them, "a" + $x, $y + "b" is one concatenated string rather than two
-    paths, and the loop runs once over a filename that cannot exist -- silently, since a
-    path that is not there is exactly what this is expected to find sometimes.
+    Each element of the list has parentheses, because in PowerShell the comma binds tighter
+    than +. Without them, "a" + $x, $y + "b" is one string and not two paths. The loop then
+    runs once with a file name that does not exist, and that gives no error, because a missing
+    file is normal here.
 
-    Read and written the same no-BOM UTF-8 way as _authorized_key_body, so revoking a
-    key never mangles a sibling entry's non-ASCII comment either.
+    Reads and writes UTF-8 without a BOM like _authorized_key_body, so the other keys in the
+    file stay intact.
     """
     return f"""$key = {ps_quote(public_line)}
 $files = @(($env:USERPROFILE + '\\.ssh\\authorized_keys'), ($env:ProgramData + '\\ssh\\administrators_authorized_keys'))
@@ -649,9 +636,9 @@ foreach ($file in $files) {{
 
 
 # ===================================================================  update merge
-# Run as: sh -c SCRIPT sh WORK ROOT [KEEP...]. See HostOps.merge_update. The undo goes by
-# the listing taken first and by where each entry is now, so it needs no log written
-# during the moves, which a full disk could cut short.
+# Run as: sh -c SCRIPT sh WORK ROOT [KEEP...]. See HostOps.merge_update. The undo uses the
+# listing made at the start and the place where each entry is now. It needs no log during the
+# moves, which a full disk could cut short.
 _MERGE_UPDATE_SH = r"""set -u
 # A dropped connection must not stop the moves halfway.
 trap "" HUP PIPE
@@ -800,11 +787,10 @@ def make_ops(platform: str) -> HostOps:
 
 
 def detect_platform(host: SshHost) -> tuple[str, str]:
-    """Work out what the far machine is, cheapest question first.
+    """Work out what platform the host runs, starting with the cheapest check.
 
-    Everything here goes through host.connection directly, never host.run: host.run
-    routes through ops, ops is what this is being asked to choose, and the recursion is
-    only obvious once it has already hung.
+    This uses host.connection directly and never host.run. host.run asks ops, and choosing ops
+    is what this function does, so that would hang.
     """
     banner = host.connection.server_banner.lower()
     if "windows" in banner:
@@ -821,8 +807,8 @@ def detect_platform(host: SshHost) -> tuple[str, str]:
     text = result.stdout.strip()
     if result.ok and text:
         system, _sep, machine = text.partition(" ")
-        # Git for Windows and Cygwin both answer uname while being Windows underneath,
-        # where there is no systemd and none of this would work.
+        # Git for Windows and Cygwin both answer uname, but the machine is Windows and has no
+        # systemd.
         if any(marker in system.upper() for marker in ("MINGW", "MSYS", "CYGWIN")):
             return PLATFORM_WINDOWS, machine.strip() or "AMD64"
         return PLATFORM_POSIX, machine.strip() or "x86_64"

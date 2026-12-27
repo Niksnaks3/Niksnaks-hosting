@@ -1,15 +1,15 @@
-"""The title-bar button rule, kept free of GTK so it can be tested without a display.
+"""The rule for the title-bar buttons, without GTK so it can be tested without a display.
 
-A layout is GTK's gtk-decoration-layout string: button names separated by commas, with
-a colon between the buttons on the left and the ones on the right ('appmenu:close').
+A layout is GTK's gtk-decoration-layout string, such as 'appmenu:close'. It has button names
+separated by commas, with a colon between the left and the right side.
 """
 
 
 def with_minimize(layout: str) -> str:
-    """Return *layout* with a minimize button beside close, on close's side.
+    """Return *layout* with a minimize button beside close, on the same side.
 
-    A layout that already has minimize, or has no close at all (a desktop that hides
-    the title buttons on purpose), comes back unchanged.
+    A layout that already has minimize comes back unchanged. So does one without close,
+    because that desktop hides the title buttons on purpose.
     """
     start, colon, end = layout.partition(":")
     left, right = start.split(","), end.split(",")

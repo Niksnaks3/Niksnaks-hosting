@@ -29,10 +29,10 @@ from ..utils import _open_uri
 
 class PlayitMixin:
     def _bedrock_tunnel_port(self, info) -> int:
-        """UDP port the Bedrock tunnel should point at.
+        """The UDP port the Bedrock tunnel should point at.
 
-        A Bedrock Edition server listens on its own ``server-port``; on a Java server the
-        Bedrock traffic is handled by Geyser, which listens on a separate configured port.
+        A Bedrock server listens on its own ``server-port``. On a Java server, Geyser handles
+        the Bedrock traffic and listens on a separate port.
         """
         if is_bedrock(info.edition):
             return self._server_manager.playit_manager.read_server_port(str(info.server_dir))
@@ -691,7 +691,8 @@ class PlayitMixin:
                     return
                 old_port = br_port
                 if is_bedrock(info.edition):
-                    # The server itself listens on this port, so move the server, not Geyser.
+                    # The server itself listens on this port, so change the server's port and
+                    # not Geyser's.
                     self._server_manager.set_server_port(server_id, new_port)
                 else:
                     self._server_manager.set_bedrock_port(server_id, new_port)
@@ -739,8 +740,8 @@ class PlayitMixin:
             dialog.present(self.get_root())
             return
 
-        # Geyser/Floodgate bridge Bedrock clients into a Java server; a Bedrock Edition
-        # server already speaks the protocol, so the tunnel points straight at it.
+        # Geyser and Floodgate let Bedrock clients join a Java server. A Bedrock server needs
+        # neither, so the tunnel points straight at it.
         if is_bedrock(info.edition):
             start_operation()
         elif self._has_mod_installed(server_dir, "geyser") and self._has_mod_installed(server_dir, "floodgate"):

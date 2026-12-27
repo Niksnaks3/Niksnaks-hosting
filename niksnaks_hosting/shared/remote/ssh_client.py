@@ -5,29 +5,26 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-# Servers on the other end of a slow link still have to answer; these are generous
-# enough for a home connection and short enough that a dead host is noticed.
+# Long enough for a slow home connection, short enough to notice a host that is gone.
 CONNECT_TIMEOUT = 20.0
 COMMAND_TIMEOUT = 120.0
 KEEPALIVE_SECONDS = 20
 
-# How often an in-flight command is checked for new output or for having finished.
+# How often a running command is checked for new output and for its end.
 POLL_SECONDS = 0.02
 
-# How long a failed connection is taken at its word before the host is tried again.
-# Without it, every part of the app that touches a machine which has gone away waits out
-# the full connect timeout of its own, one after another -- and a computer being switched
-# off is the ordinary case, not the exceptional one. Short enough that a host coming back
-# is noticed within one round of the status sweep.
+# How long a failed connection counts before the host is tried again. Without it, every part
+# of the app that contacts an unreachable host waits out the full connect timeout, one after
+# another. Short enough to notice a host that is back within one status sweep.
 CONNECT_RETRY_SECONDS = 15.0
 
 
 class SshError(RuntimeError):
-    """Anything that stopped the app talking to a host, phrased for a person."""
+    """Any problem that kept the app from talking to a host, with a message for the user."""
 
 
 class HostKeyChanged(SshError):
-    """The host answered with a different key than the one that was trusted before."""
+    """The host answered with another key than the one that was trusted before."""
 
 
 @dataclass
@@ -42,7 +39,7 @@ class CommandResult:
 
     @property
     def output(self) -> str:
-        """Whatever the command had to say, wherever it said it."""
+        """What the command printed, on stdout or stderr."""
         return (self.stdout + self.stderr).strip()
 
     def check(self, what: str) -> CommandResult:
@@ -62,12 +59,12 @@ class SshCredentials:
     password: str = ""
     key_path: str = ""
     key_passphrase: str = ""
-    # Base64 of the host key the app trusted the first time it connected.
+    # Base64 of the host key that the app trusted at the first connection.
     known_host_key: str = ""
-    # The app's own key, offered only when nothing else was configured. Deliberately not
-    # key_path: naming a key is a decision, so failing to use it is an error and the
-    # agent is turned off for it. This is a guess -- the host may never have been given
-    # it -- so it is tried quietly and everything else still gets its turn afterwards.
+    # The app's own key, tried only when nothing else was set. This is not key_path. A key
+    # that the user set must work, so a failure there is an error and the agent is turned off.
+    # The app's key may never have been installed on this host, so a failure here is ignored
+    # and the other methods are tried.
     fallback_key_path: str = ""
 
     @property
@@ -80,9 +77,9 @@ class SshCredentials:
 class SshConnection:
     """One SSH connection, shared by every part of the app that talks to a host.
 
-    paramiko's Transport multiplexes channels, so commands and file transfers can run
-    at the same time over the single TCP connection. The lock guards only connect and
-    reconnect; once a channel is open it belongs to whoever asked for it.
+    paramiko's Transport carries several channels, so commands and file transfers can run at
+    the same time over one TCP connection. The lock is only for connecting and reconnecting.
+    An open channel belongs to the code that asked for it.
     """
 
     def __init__(self, credentials: SshCredentials) -> None:
@@ -91,8 +88,8 @@ class SshConnection:
         self._sftp: Any = None
         self._lock = threading.RLock()
         self._trusted_key: str = credentials.known_host_key
-        # When the last attempt failed, and what it said, so the answer can be given
-        # again straight away instead of being waited for again.
+        # When the last attempt failed and why, so the same answer can be given without
+        # waiting again.
         self._failed_until: float = 0.0
         self._failed_reason: str = ""
 
@@ -125,9 +122,9 @@ class SshConnection:
         if creds.key_path:
             pkey = _load_private_key(creds.key_path, creds.key_passphrase)
         elif not creds.password:
-            # Nothing was configured, but this app installs one key of its own on every
-            # host it sets up. A host whose key_path went missing -- from a version that
-            # could not prove key login worked, say -- is reachable again on that alone.
+            # Nothing was set, but the app installs its own key on every host it sets up. A
+            # host that lost its key_path, for example because an older version could not test
+            # the key login, can still be reached with that key.
             pkey = _load_optional_key(creds.fallback_key_path)
 
         try:
@@ -140,8 +137,8 @@ class SshConnection:
                 timeout=CONNECT_TIMEOUT,
                 auth_timeout=CONNECT_TIMEOUT,
                 banner_timeout=CONNECT_TIMEOUT,
-                # An agent or ~/.ssh key is a fine way in when nothing was configured,
-                # but never a silent substitute for a key the user did name.
+                # An agent or a ~/.ssh key is fine when nothing was set. It must not silently
+                # replace a key that the user chose.
                 allow_agent=not creds.key_path,
                 look_for_keys=not creds.key_path and not creds.password,
             )
@@ -154,8 +151,7 @@ class SshConnection:
 
         transport = client.get_transport()
         if transport is not None:
-            # Idle SSH connections get dropped by NAT and by sshd's own ClientAlive
-            # timers. A server left running overnight should still be reachable.
+            # NAT and sshd's ClientAlive timers drop idle connections, so send keepalives.
             transport.set_keepalive(KEEPALIVE_SECONDS)
 
         self._failed_until = 0.0
@@ -182,10 +178,10 @@ class SshConnection:
 
     @property
     def server_banner(self) -> str:
-        """What the SSH server called itself during the handshake.
+        """The name the SSH server gave during the handshake.
 
-        OpenSSH for Windows announces SSH-2.0-OpenSSH_for_Windows_9.5, which names the
-        far machine's platform without spending a single round trip on asking.
+        OpenSSH for Windows sends SSH-2.0-OpenSSH_for_Windows_9.5, which gives the host's
+        platform without a round trip.
         """
         client = self._client
         transport = client.get_transport() if client is not None else None
@@ -195,11 +191,10 @@ class SshConnection:
     def run(self, command: str, timeout: float = COMMAND_TIMEOUT) -> CommandResult:
         """Run a shell command and collect what it printed.
 
-        This waits for the command's exit status rather than for its output to reach
-        end-of-file. Reading to EOF looks simpler and hangs the moment a command leaves
-        anything running in the background: the child inherits the channel's output and
-        holds it open long after the command itself finished. Starting a service is
-        exactly that shape, so the difference is not hypothetical.
+        This waits for the command's exit status and not for the end of its output. A command
+        that starts something in the background, such as a service, passes its output channel
+        on to that child. Reading until the end would then hang long after the command has
+        finished.
         """
         client = self._ensure()
         try:
@@ -251,7 +246,7 @@ class SshConnection:
         )
 
     def open_stream(self, command: str) -> Any:
-        """Start a command and hand back its channel, for output that arrives over time."""
+        """Start a command and return its channel, for output that arrives over time."""
         client = self._ensure()
         try:
             transport = client.get_transport()
@@ -263,11 +258,10 @@ class SshConnection:
             raise SshError(f"Could not start a command on {self.credentials.label}: {e}") from e
 
     def open_tunnel(self, remote_host: str, remote_port: int, timeout: float = 20.0) -> Any:
-        """A socket-like channel to a port on the far machine, opened from there.
+        """A socket-like channel to a port on the host, opened from the host itself.
 
-        This is what lets the app speak RCON to a Windows server without that port ever
-        being reachable from anywhere else: the connection originates on the host, so
-        rcon can stay bound to loopback and the usual objection to enabling it goes away.
+        RCON to a Windows server uses this. The connection starts on the host, so the port
+        does not have to be reachable from anywhere else.
         """
         client = self._ensure()
         try:
@@ -300,7 +294,7 @@ class SshConnection:
         return self._trusted_key
 
     def _offered_key(self, key: Any) -> None:
-        """Called during the handshake with whatever key the host presented."""
+        """Called during the handshake with the key the host sent."""
         offered = key.get_base64()
         if self._trusted_key and offered != self._trusted_key:
             raise HostKeyChanged(
@@ -312,11 +306,10 @@ class SshConnection:
 
 
 class _RecordingHostKeyPolicy:
-    """Trust on first use, then hold the host to the key it gave.
+    """Trust the first key a host sends, and refuse any other key later.
 
-    paramiko's AutoAddPolicy would accept a changed key without a word. This keeps the
-    first key seen and refuses anything else, which is the part of host-key checking
-    that actually catches an interception.
+    paramiko's AutoAddPolicy would accept a changed key without a message. Refusing it is what
+    detects an interception.
     """
 
     def __init__(self, connection: SshConnection) -> None:
@@ -337,22 +330,20 @@ def _import_paramiko() -> Any:
 
 
 def _key_classes(paramiko: Any) -> list[Any]:
-    """The key types this paramiko can read, in the order worth trying them.
+    """The key types this paramiko can read, in the order to try them.
 
-    Asked for by name rather than named outright: paramiko 5 removed DSSKey, and reading
-    the attribute raised AttributeError before a single key had been tried -- which took
-    down every key login in the app, including the check that decides whether a
-    password-only host can be converted to key auth at all.
+    Looked up by name, because paramiko 5 removed DSSKey. Reading that attribute raised
+    AttributeError before any key was tried, which broke every key login in the app.
     """
     wanted = ("Ed25519Key", "ECDSAKey", "RSAKey", "DSSKey")
     return [cls for cls in (getattr(paramiko, name, None) for name in wanted) if cls is not None]
 
 
 def _load_optional_key(key_path: str) -> Any:
-    """A key to offer if it happens to be there, or None. Never raises.
+    """A key to try if it is there, or None. Never raises.
 
-    The caller has something else to fall back on, so a missing or unreadable file here
-    is not worth failing a connection over.
+    The caller has other ways to log in, so a missing or unreadable file must not fail the
+    connection.
     """
     if not key_path:
         return None
@@ -365,7 +356,7 @@ def _load_optional_key(key_path: str) -> Any:
 def _load_private_key(key_path: str, passphrase: str = "") -> Any:
     paramiko = _import_paramiko()
     errors: list[str] = []
-    # paramiko cannot tell key types apart from the file alone, so each is tried in turn.
+    # paramiko cannot tell the key type from the file, so try each one.
     for key_class in _key_classes(paramiko):
         try:
             return key_class.from_private_key_file(key_path, password=passphrase or None)

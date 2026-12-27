@@ -46,10 +46,10 @@ class ServerRow(Adw.ActionRow):
         return " · ".join(part for part in parts if part)
 
     def _where_text(self) -> str:
-        """Which computer this server is on, for one that is not on this computer.
+        """The name of the host this server is on, or '' for this computer.
 
-        Read from the saved host list and never from the machine itself: this runs on
-        the main thread every time a player joins or leaves.
+        Read from the saved host list and never from the host itself, because this runs on the
+        main thread every time a player joins or leaves.
         """
         if not self.server_info.is_remote:
             return ""
@@ -59,8 +59,7 @@ class ServerRow(Adw.ActionRow):
         host = get_hosts_manager().get(self.server_info.host_id)
         name = host.name if host else _("unknown computer")
         if getattr(self._process, "host_unreachable", False):
-            # Not the same thing as the server being off, and the difference is the
-            # whole question when a row has gone quiet.
+            # Not the same as the server being off, so the row says which of the two it is.
             return _("{} · not reachable").format(name)
         return name
 
@@ -70,11 +69,11 @@ class ServerRow(Adw.ActionRow):
             self.set_subtitle(text)
 
     def _update_icon(self):
-        """Put this server's picture on the row, fetching it from its host if need be.
+        """Put this server's picture on the row, fetching it from its host if needed.
 
-        A picture on another computer is an SFTP read away, which is not something the
-        main loop can wait on -- so the row draws its initials and the picture replaces
-        them when it arrives, if the row is still showing the same server by then.
+        Fetching from a host is an SFTP read, which must not block the main loop. The row
+        shows initials until the picture arrives, and skips it if the row shows another server
+        by then.
         """
         info = self.server_info
         read_then_show(
@@ -102,9 +101,8 @@ class ServerRow(Adw.ActionRow):
             self._status_dot.remove_css_class(cls)
         self._status_dot.add_css_class(status)
         if getattr(self._process, "host_unreachable", False) and status == ServerStatus.STOPPED:
-            # A hollow dot for "nobody has been able to ask": filling it in grey would
-            # be this row claiming to know the server is off, which is what it cannot do
-            # while its machine is unreachable.
+            # A hollow dot means the host could not be asked. A grey one would say that the
+            # server is off, which is not known.
             self._status_dot.set_markup('<span foreground="#e5a50a">○</span>')
             return
         color = {
@@ -163,11 +161,10 @@ class ServerRow(Adw.ActionRow):
         self._update_icon()
 
     def refresh(self):
-        """Catch up with a process that appeared, or an answer that arrived, since.
+        """Update the row for a process or an answer that arrived after it was built.
 
-        A server on another computer is asked about on a thread, so the row is built
-        long before there is anything to say about it -- and a machine can drop off the
-        network while the row just sits there.
+        A server on another computer is asked on a thread, so the row exists before the answer
+        does. The host can also become unreachable later.
         """
         self.attach_existing_process()
         self._update_status(self._process.status if self._process else ServerStatus.STOPPED)
@@ -282,10 +279,9 @@ class Sidebar(Gtk.Box):
                 self._listbox.select_row(row)
 
     def _on_server_appeared(self, manager, server_id):
-        """A server another copy of this app has just made on this machine.
+        """A server that another copy of this app has just made on this computer.
 
-        Listed but not selected: nobody here asked for it, and whoever is sitting at
-        this window is in the middle of looking at something else.
+        It is listed but not selected, because the user here did not ask for it.
         """
         info = manager.get_server(server_id)
         if info:
@@ -313,7 +309,7 @@ class Sidebar(Gtk.Box):
             row.update_info(info)
 
     def sync_rows(self):
-        """Bring every row up to date with what its server turned out to be doing."""
+        """Update every row to the current status of its server."""
         for row in self._rows.values():
             row.refresh()
 

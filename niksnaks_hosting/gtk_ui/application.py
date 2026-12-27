@@ -49,10 +49,10 @@ class NiksnaksHostingApplication(Adw.Application):
     def do_startup(self):
         Adw.Application.do_startup(self)
 
-        # GNOME's title bar is 'appmenu:close', so the window had no minimize button there;
-        # put one beside close. Windows gets GTK's own 'menu:minimize,maximize,close' and is
-        # left as it is. Only written when it changes something: a value the app sets
-        # outranks the desktop's from then on.
+        # GNOME's title bar is 'appmenu:close', which leaves the window without a minimize
+        # button. This adds one beside close. Windows already gets
+        # 'menu:minimize,maximize,close' from GTK. The setting is only written when it changes
+        # something, because a value the app sets overrides the desktop's from then on.
         # ponytail: read once, so a title-bar layout changed in the desktop's settings while
         # the app runs applies after a restart.
         settings = Gtk.Settings.get_default()
@@ -72,8 +72,8 @@ class NiksnaksHostingApplication(Adw.Application):
 
         set_language(self._server_manager.preferences.language)
 
-        # The web panel, when it is switched on, lives on the application rather than
-        # the window: hiding the window into the background must not take it down.
+        # The web panel belongs to the application and not to the window, so it keeps running
+        # when the window is hidden.
         from niksnaks_hosting.web.panel import WebPanel
 
         self._web_panel = WebPanel(self._server_manager)
@@ -84,15 +84,13 @@ class NiksnaksHostingApplication(Adw.Application):
         self._scheduler = DailyScheduler(self._server_manager)
         self._scheduler.start()
 
-        # Deletions a previous run promised but never carried out -- quit inside an
-        # undo window, or a file that stayed locked -- are finished here, before the
-        # user can touch anything that could collide with them.
+        # Finish the deletions a previous run did not get to, because of a quit during the
+        # undo toast or a locked file. This runs before the user can touch anything that
+        # collides with them.
         threading.Thread(
             target=purge_pending_deletions,
-            # This computer's servers only. The journal and the trash sweep are plain
-            # local file operations, and a folder on another machine belongs to that
-            # machine's own copy of the app -- handing one over here only produced a
-            # path this computer cannot make sense of.
+            # This computer's servers only. The journal and the trash sweep are local file
+            # operations, and a path on a host means nothing here.
             args=([s.server_dir for s in self._server_manager.servers if not s.is_remote],),
             daemon=True,
         ).start()
@@ -200,17 +198,16 @@ class NiksnaksHostingApplication(Adw.Application):
             self._web_panel.stop()
         if self._server_manager:
             self._server_manager.stop_all()
-            # A delete whose undo toast the quit cut short gets one quick pass now
-            # that the servers are down; whatever still resists waits for the next
-            # launch rather than holding the exit open.
+            # A delete whose undo toast was still up at quit gets one quick attempt now that
+            # the servers are down. Whatever fails waits for the next launch, so it does not
+            # delay the exit.
             purge_pending_deletions(
                 [s.server_dir for s in self._server_manager.servers if not s.is_remote],
                 max_attempts=1,
             )
 
-        # Only now: stopping a remote server talks to it over SSH, so the connections
-        # have to outlive stop_all(). Going through sys.modules keeps quitting from
-        # being the thing that first imports the remote stack.
+        # After stop_all(), because stopping a remote server uses its SSH connection. Looking
+        # in sys.modules avoids importing the remote modules just to quit.
         hosts_module = sys.modules.get("niksnaks_hosting.shared.remote.hosts_manager")
         if hosts_module is not None:
             hosts_module.close_shared_hosts()
@@ -226,7 +223,7 @@ class NiksnaksHostingApplication(Adw.Application):
         Adw.Application.do_shutdown(self)
 
     def _load_css(self):
-        # Called on startup and on every activate; the providers only need adding once.
+        # Called on startup and on every activate. The providers only need adding once.
         if getattr(self, "_css_loaded", False):
             return
         display = Gdk.Display.get_default()
@@ -245,8 +242,8 @@ class NiksnaksHostingApplication(Adw.Application):
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
             )
 
-        # The dark greys follow libadwaita's own dark state rather than a CSS media query,
-        # which does not track it on every platform (on Windows it never matched).
+        # The dark greys follow libadwaita's own dark state. A CSS media query does not track
+        # it on every platform, and never matched on Windows.
         dark_path = css_dir / "style-dark.css"
         if dark_path.exists():
             self._dark_css = Gtk.CssProvider()
@@ -455,8 +452,8 @@ class NiksnaksHostingApplication(Adw.Application):
         dialog = IconPickerDialog(server_id)
 
         def on_icon_selected(d, icon_path):
-            # For a server on another computer this is an upload, so it happens off the
-            # main thread; the row picks the new picture up from server-changed.
+            # For a server on another computer this is an upload, so it runs off the main
+            # thread. The row redraws on server-changed.
             def worker() -> None:
                 ok, detail = self._server_manager.set_server_icon(server_id, icon_path)
 
@@ -498,9 +495,8 @@ class NiksnaksHostingApplication(Adw.Application):
                 server_dir = server_info.server_dir
                 state = {"undone": False}
 
-                # Journaled before anything else: quitting inside the undo window --
-                # or crashing during the delete -- must not orphan the files, so the
-                # next launch inherits the promise to remove them.
+                # Journaled first. If the app quits during the undo toast or crashes during
+                # the delete, the next launch still removes the files.
                 if not server_info.is_remote:
                     register_pending_deletion(server_dir)
                 self._server_manager.delete_server(server_id, delete_files=False)
@@ -530,8 +526,8 @@ class NiksnaksHostingApplication(Adw.Application):
                         text = _('The files of "{}" are still on {}').format(server_info.name, server_info.host.name)
                         GLib.idle_add(lambda: self._window.show_toast(text) and False)
 
-                    # Off the main thread: deleting a big modded server takes long
-                    # enough on Windows to freeze the interface visibly.
+                    # Off the main thread, because deleting a big modded server freezes the
+                    # window on Windows.
                     threading.Thread(target=erase, daemon=True).start()
                     return False
 

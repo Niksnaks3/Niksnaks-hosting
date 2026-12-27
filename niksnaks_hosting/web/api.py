@@ -1,8 +1,8 @@
-"""The HTTP side of the web panel: a handful of JSON routes, one event stream, static files.
+"""The HTTP side of the web panel: JSON routes, one event stream and static files.
 
-Every route under /api/servers/<id>/ first checks that the logged-in user was given
-that server. A server the user may not see answers 404, the same as one that does
-not exist, so the ids of other people's servers cannot be probed.
+Every route under /api/servers/<id>/ first checks that the logged-in user may use that server.
+A server the user may not see gives 404, the same as one that does not exist, so nobody can
+find out the ids of other people's servers.
 """
 
 from __future__ import annotations
@@ -48,14 +48,14 @@ log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 SESSION_COOKIE = "nh_session"
 MAX_BODY = 64 * 1024
-MAX_ICON_BYTES = 4 * 1024 * 1024  # a server picture is 128x128; anything this big is a mistake
+MAX_ICON_BYTES = 4 * 1024 * 1024  # a server picture is 128x128, so a larger upload is a mistake
 JOB_TTL_S = 600
-# A connection that sends or takes nothing for this long is closed. The event stream
-# writes a keepalive every 15 s, so only a browser that stopped reading is cut off.
+# A connection that sends and receives nothing for this long is closed. The event stream sends
+# a keepalive every 15 s, so this only affects a browser that stopped reading.
 REQUEST_TIMEOUT_S = 30
 
-# The line players see in the server list: Java Edition calls it the MOTD, Bedrock
-# keeps the same thing under server-name, and the GTK app edits whichever one it is.
+# The line players see in the server list. Java Edition calls it the MOTD. Bedrock stores it
+# as server-name. The GTK app edits the same key.
 MOTD_KEY_JAVA = "motd"
 MOTD_KEY_BEDROCK = "server-name"
 
@@ -69,7 +69,7 @@ class HttpError(Exception):
 
 
 class Job:
-    """One background mod install or version update, polled by the browser until it is done."""
+    """A background job, such as a mod install or a version update. The browser polls it until it is done."""
 
     def __init__(self) -> None:
         self.id = uuid.uuid4().hex
@@ -105,7 +105,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         return self.server.panel  # type: ignore[attr-defined]
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - BaseHTTPRequestHandler's name
-        return  # the terminal is not a web server log
+        return  # do not log every request to the terminal
 
     # -- plumbing ------------------------------------------------------------------------
 
@@ -137,7 +137,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             self._error(exc.status, exc.message, exc.headers)
         except (BrokenPipeError, ConnectionResetError, TimeoutError):
             self.close_connection = True
-        except Exception:  # a bug must not take the whole panel down
+        except Exception:  # an error in one request must not stop the panel
             log.exception("web panel: %s %s failed", method, path)
             self._error(500, "Something went wrong inside the app; see its log")
         finally:
@@ -164,14 +164,14 @@ class PanelHandler(BaseHTTPRequestHandler):
         return (self.headers.get("Content-Length") or "0").strip() not in ("", "0")
 
     def _content_length(self) -> int:
-        """The body size the request announces, refused unless it is plain and certain."""
+        """The body size from the request's headers. Refuses a missing or unclear value."""
         if self.headers.get("Transfer-Encoding"):
             raise HttpError(411, "Send the request with a Content-Length")
         values = {v.strip() for v in self.headers.get_all("Content-Length") or []}
         if not values:
             return 0
         value = values.pop()
-        # int() would take "-1", "+5" or " 5_0"; a length is digits and nothing else.
+        # int() would accept "-1", "+5" or " 5_0". A length has only digits.
         if values or not (value.isascii() and value.isdigit()):
             raise HttpError(400, "Bad Content-Length")
         return int(value)
@@ -187,11 +187,11 @@ class PanelHandler(BaseHTTPRequestHandler):
         return raw
 
     def _skip_body(self) -> None:
-        """Read past a body no route took, so it is not mistaken for the next request.
+        """Read a body that no route has read, so it is not taken for the next request.
 
-        Closing with it unread would not do: the browser could get a reset connection
-        instead of the answer. A body too large to bother with, or one whose end cannot
-        be found, closes the connection all the same.
+        Closing the connection with an unread body could give the browser a reset and no
+        answer. When the body is too large, or its end cannot be found, the connection is
+        closed anyway.
         """
         self._body_unread = False
         try:
@@ -222,9 +222,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        # The page compares this with the version it was served as, and reloads itself
-        # once the app underneath it has been updated rather than calling routes that
-        # have changed shape with an old copy of app.js.
+        # The page compares this with the version it was served with. After an update of the
+        # app it reloads, so an old app.js does not call routes that have changed.
         self.send_header("X-App-Version", APP_VERSION)
         for k, v in (extra_headers or {}).items():
             self.send_header(k, v)
@@ -238,8 +237,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             raise HttpError(404, "Not found")
         data = target.read_bytes()
         if target.name == "index.html":
-            # A browser or a proxy in front of the panel may hold on to the old script
-            # and stylesheet after an update; a new URL per version cannot be stale.
+            # A browser or proxy can keep the old script and stylesheet after an update. The
+            # version in the URL makes it fetch the new ones.
             data = data.replace(b"__APP_VERSION__", APP_VERSION.encode())
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
@@ -265,8 +264,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         return user
 
     def _require_mutation(self) -> None:
-        # With a SameSite cookie, a request another site tricked the browser into sending
-        # cannot carry a custom header; the fetch() calls in app.js always do.
+        # With a SameSite cookie, a request that another site makes the browser send cannot
+        # have a custom header. The fetch() calls in app.js always send it.
         if self.headers.get("X-Requested-With") != "fetch":
             raise HttpError(403, "Missing X-Requested-With header")
 
@@ -284,11 +283,12 @@ class PanelHandler(BaseHTTPRequestHandler):
         return str(self.client_address[0])
 
     def _claim(self, info, running_message: str) -> None:
-        """Take the server for a job that writes into its folder, or say why not.
+        """Claim the server for a job that writes into its folder, or return why that is not
+        possible.
 
-        The claim comes before the running check: while it is held, Start and the daily
-        task refuse, so the server cannot come up between the check and the job. The
-        caller hands the claim back with end_mod_operation.
+        The claim comes before the check whether it runs. While the claim is held, Start and
+        the daily task refuse, so the server cannot start between the check and the job. The
+        caller releases the claim with end_mod_operation.
         """
         manager = self.panel.manager
         if not manager.try_begin_mod_operation(info.id):
@@ -332,7 +332,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         if not token:
             raise HttpError(401, "Wrong username or password")
         user = self.panel.users.get(username)
-        if not user:  # the admin removed them while the password was being checked
+        if not user:  # the admin removed the user during the password check
             self.panel.sessions.logout(token)
             raise HttpError(401, "Wrong username or password")
         self._json(
@@ -369,7 +369,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         }
 
     def _server_port(self, info) -> int | None:
-        """The game port from server.properties, or None while it cannot be read."""
+        """The game port from server.properties, or None when it cannot be read."""
         ports = self.panel.manager.server_bound_ports(info)
         return min(ports) if ports else None
 
@@ -422,9 +422,9 @@ class PanelHandler(BaseHTTPRequestHandler):
     def r_events(self, server_id: str) -> None:
         token = self._session_token()
         info = self._server_for(self._require_user(), server_id)
-        # The first frame is produced only after the hub has subscribed this connection,
-        # so by the time the browser sees the response headers (and asks for the console
-        # history) nothing printed from here on can slip between the two.
+        # The first frame is sent only after the hub has added this connection. The browser
+        # asks for the console history when it has the response headers, so no line can be
+        # missed in between.
         frames = self.panel.hub.stream(info.id, self.panel.stopping)
         first = next(frames)
         self.send_response(200)
@@ -436,8 +436,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             self.wfile.write(first)
             self.wfile.flush()
             for frame in frames:
-                # A login the admin has since removed, or a server taken away from
-                # this user, stops the stream at the next frame or keepalive.
+                # When the admin removes the login or the user's access to this server, the
+                # stream stops at the next frame or keepalive.
                 user = self.panel.sessions.user_for(token)
                 if not user or not user.may_access(info.id):
                     break
@@ -455,7 +455,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._json(stats.sample().to_dict() if stats else {})
 
     def r_all_stats(self) -> None:
-        """Every granted server's sample plus the host's own load, for the dashboard."""
+        """The figures of every server this user may see, plus the host's own load, for the dashboard."""
         user = self._require_user()
         manager = self.panel.manager
         servers: dict[str, dict] = {}
@@ -468,7 +468,7 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._json({"host": host_sample(), "servers": servers})
 
     def _java_server(self, user, server_id: str):
-        """A server the user may touch, refused when it is a Bedrock one: mods are Java only."""
+        """A server the user may use. Refuses a Bedrock one, because mods are Java only."""
         info = self._server_for(user, server_id)
         if is_bedrock(info.edition):
             raise HttpError(409, "Bedrock servers have no mods")
@@ -551,8 +551,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         version_id = str(body.get("version_id", "")).strip()
         if not project_id or not version_id:
             raise HttpError(400, "project_id and version_id are required")
-        # The app's own Install button refuses a running server too: a jar swapped
-        # under a running game is only picked up, or half picked up, at the next start.
+        # The app's own Install button also refuses a running server. A server only loads a
+        # replaced jar properly at the next start.
         self._claim(info, "Stop the server before installing mods")
         manager = self.panel.manager
 
@@ -607,12 +607,12 @@ class PanelHandler(BaseHTTPRequestHandler):
                 "mc_version": info.mc_version,
                 "loader_type": info.loader_type,
                 "loader_version": info.loader_version,
-                # Updating a Java server downloads and installs on the machine the app
-                # runs on, which for a server on another computer is the wrong disk; the
-                # GTK app refuses the same way. A Bedrock host fetches its own package,
-                # so that one can be updated wherever it lives.
+                # Updating a Java server downloads and installs on the computer this app runs
+                # on, so it cannot be done for a server on another computer. The GTK app
+                # refuses it too. A Bedrock host downloads its own package, so that update
+                # works everywhere.
                 "can_update": bedrock or not info.is_remote,
-                # Backups are only taken of folders on this computer.
+                # Backups are only made of servers on this computer.
                 "backs_up": not info.is_remote,
             }
         )
@@ -706,8 +706,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         raw = self._read_body(MAX_ICON_BYTES, "That picture is too large")
         if not raw:
             raise HttpError(400, "No picture was sent")
-        # set_server_icon reads a file, because that is what the GTK file chooser hands
-        # it; the browser hands over bytes instead, so they go through a temporary file.
+        # set_server_icon reads a file, because the GTK file chooser gives one. The browser
+        # sends bytes, so write them to a temporary file first.
         with tempfile.NamedTemporaryFile(suffix=".img", delete=False) as tmp:
             tmp.write(raw)
             tmp_path = tmp.name
@@ -721,14 +721,14 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._json({"ok": True})
 
     def r_update_versions(self, server_id: str) -> None:
-        """The Minecraft versions this server could move up to, newest first."""
+        """The Minecraft versions this server can be updated to, newest first."""
         user = self._require_user()
         info = self._server_for(user, server_id)
         self._require_admin(user)
         manager = self.panel.manager
         if is_bedrock(info.edition):
-            # Mojang offers one release and one preview build; the preview is only on
-            # offer when it is ahead of what the server has, as in the GTK dialog.
+            # Mojang offers one release and one preview build. The preview is only offered
+            # when it is newer than what the server has, as in the GTK dialog.
             options = [
                 o for o in manager.bedrock_versions(info) if is_version_after(o.version, info.mc_version)
             ]
@@ -756,8 +756,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             raise HttpError(400, "mc_version is required")
         manager = self.panel.manager
         options = manager.download_manager.fetch_compatible_loader_versions(info.loader_type, mc_version)
-        # Forge and NeoForge builds are rebuilt per Minecraft version, so "newer than what
-        # is installed" means nothing for them and every build stays on offer.
+        # Forge and NeoForge number their builds per Minecraft version, so a build cannot be
+        # compared with the installed one. Every build is offered.
         if not uses_installer(info.loader_type) and info.loader_version:
             newer = [o for o in options if is_version_at_least(o.version, info.loader_version)]
             options = newer or options
@@ -767,8 +767,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         self._require_mutation()
         user = self._require_user()
         info = self._server_for(user, server_id)
-        # A new version reinstalls the server and moves mods aside, so it sits with the
-        # memory, the backups and the schedule: an admin's call.
+        # A new version reinstalls the server and moves mods aside, so only an administrator
+        # may do it, as with the memory, the backups and the schedule.
         self._require_admin(user)
         bedrock = is_bedrock(info.edition)
         body = self._body()
@@ -777,12 +777,12 @@ class PanelHandler(BaseHTTPRequestHandler):
         if not mc_version:
             raise HttpError(400, "mc_version is required")
         if info.is_remote and not bedrock:
-            # The install would download and unpack on this computer, into what is the
-            # host's folder; the GTK app refuses for the same reason.
+            # The install would download and unpack on this computer, but the folder is on the
+            # host. The GTK app refuses for the same reason.
             raise HttpError(409, f"A server on {info.host.name} has to be updated from the app on that machine")
         manager = self.panel.manager
         process = manager.get_existing_process(info.id)
-        if process and process.is_active:  # said before asking Mojang, which takes a moment
+        if process and process.is_active:  # checked before asking Mojang, which takes a moment
             raise HttpError(409, "Stop the server before updating it")
         bedrock_option = None
         if bedrock:

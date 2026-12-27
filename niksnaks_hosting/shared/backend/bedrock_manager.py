@@ -27,8 +27,8 @@ BEDROCK_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Niksnaks-Hosting
 
 BEDROCK_VERSION_RE = re.compile(r"bedrock-server-([0-9][0-9.]*)\.zip")
 
-# Mojang ships these with the package; they hold the user's own settings once a
-# server exists, so an update must not overwrite them.
+# Mojang ships these with the package. On an existing server they hold the user's settings, so
+# an update must not overwrite them.
 BEDROCK_PRESERVED_FILES = ("server.properties", "allowlist.json", "permissions.json", "whitelist.json")
 
 def ensure_bedrock_properties(server_dir: Any) -> list[str]:
@@ -92,12 +92,10 @@ class BedrockManager:
         return dict(links)
 
     def fetch_versions(self, platform: str = "") -> list[BedrockVersionOption]:
-        """The builds on offer, for this machine or for a named platform.
+        """The available builds, for this machine or for a named platform.
 
-        Mojang publishes every platform's link in one document, so asking on another
-        machine's behalf costs nothing extra -- and a server that will run on a Linux
-        host must not be handed the Windows zip because this app happens to be on
-        Windows.
+        Mojang publishes the links of every platform in one document. A server on a Linux host
+        needs the Linux zip, even when this app runs on Windows.
         """
         links = self.fetch_download_links()
         if not links:
@@ -131,7 +129,7 @@ class BedrockManager:
                 progress_callback(1.0, _("Using cached Bedrock server"))
             return str(cached_zip)
 
-        # The cache name is trusted as soon as it exists, so only a finished download gets it.
+        # A file with the cache name counts as complete, so only a finished download gets it.
         partial = cached_zip.with_name(cached_zip.name + ".part")
         try:
             if progress_callback:
@@ -190,7 +188,7 @@ class BedrockManager:
                             _("Extracting Bedrock server... {}/{}").format(index, total),
                         )
         except zipfile.BadZipFile as e:
-            # A damaged copy in the cache would fail every later attempt as well.
+            # A damaged copy in the cache would make every later attempt fail too.
             Path(package).unlink(missing_ok=True)
             return False, _("Failed to extract Bedrock server: {}").format(e)
         except Exception as e:
@@ -210,19 +208,17 @@ class BedrockManager:
 
     @staticmethod
     def _root(server_dir: Any):
-        """The folder as it was handed over: a Path here, a RemotePath on a host.
+        """The folder as it was passed in: a Path here, a RemotePath on a host.
 
-        Rebuilding a remote folder as a Path asks this computer's disk about a name
-        from somebody else's, which is at best not there.
+        Rebuilding a remote folder as a Path would look for it on this computer.
         """
         return server_dir if is_remote(server_dir) else Path(server_dir)
 
     def server_binary(self, server_dir: Any, binary_name: str = BEDROCK_SERVER_BINARY):
-        """The Bedrock executable in this folder, wherever the folder is.
+        """The Bedrock executable in this folder, on whichever machine the folder is.
 
-        The name is a parameter because it belongs to the machine the folder is on: a
-        Windows host managed from a Linux desktop keeps a bedrock_server.exe, and
-        answering with this computer's spelling would describe the wrong disk.
+        The name is a parameter because it depends on the machine the folder is on. A Windows
+        host managed from a Linux desktop has a bedrock_server.exe.
         """
         binary = self._root(server_dir) / binary_name
         return binary if binary.is_file() else None
@@ -231,7 +227,7 @@ class BedrockManager:
         return self.server_binary(server_dir, binary_name) is not None
 
     def foreign_binary(self, server_dir: Any, binary_name: str = BEDROCK_SERVER_BINARY):
-        """The other operating system's server executable, left behind by a backup from there."""
+        """The other operating system's server executable, left by a backup made there."""
         root = self._root(server_dir)
         for name in BEDROCK_BINARY_NAMES:
             if name == binary_name:

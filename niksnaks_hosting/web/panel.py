@@ -1,4 +1,4 @@
-"""Starting and stopping the web panel's HTTP server inside the app."""
+"""Start and stop the web panel's HTTP server inside the app."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from niksnaks_hosting.web.api import JOB_TTL_S, Job, PanelHandler
 from niksnaks_hosting.web.auth import SessionStore, UserStore
 from niksnaks_hosting.web.stream import EventHub
 
-# Every connection is served by a thread of its own. Past this many at once, a new one is
-# turned away rather than letting a flood of them take the app, and the Minecraft
-# servers running inside it, down with it. Each open server page holds one.
+# Every connection has its own thread. Above this number a new connection is refused, so that
+# many at once cannot overload the app and the Minecraft servers it runs. Each open server
+# page uses one.
 MAX_CONNECTIONS = 64
 
 _BUSY_BODY = json.dumps({"error": "The panel is busy; try again in a moment"}).encode()
@@ -30,7 +30,7 @@ _BUSY_RESPONSE = (
 
 
 class _Server(ThreadingHTTPServer):
-    daemon_threads = True  # a browser still holding an event stream must not delay quitting
+    daemon_threads = True  # a browser with an open event stream must not delay quitting
     allow_reuse_address = True
     panel: WebPanel
 
@@ -48,7 +48,7 @@ class _Server(ThreadingHTTPServer):
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self._slots.release()  # no thread was started to hand it back
+            self._slots.release()  # no thread was started that would release it
             raise
 
     def process_request_thread(self, request, client_address):
@@ -76,7 +76,7 @@ class WebPanel:
         return self._server is not None
 
     def start(self, port: int) -> tuple[bool, str]:
-        """Listen on every interface. Says why when the port cannot be taken."""
+        """Listen on every interface. Returns the reason when the port cannot be used."""
         self.stop()
         try:
             server = _Server(("", int(port)), PanelHandler)
@@ -118,11 +118,11 @@ class WebPanel:
 
 
 def lan_ip() -> str:
-    """The address other machines on the network reach this one by, as best we can tell."""
+    """The address other machines on the network probably use to reach this one."""
     sock = None
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.connect(("8.8.8.8", 80))  # no packet is sent; this only picks the outbound interface
+        sock.connect(("8.8.8.8", 80))  # sends no packet, only picks the outbound interface
         ip = sock.getsockname()[0]
         if ip and not ip.startswith("127."):
             return ip

@@ -1,11 +1,11 @@
-"""What the app knows about the mods in a server folder, and how they get there.
+"""What the app knows about the mods in a server folder, and how it installs them.
 
-The server folder carries a few small JSON files next to ``mods/`` that remember
-where each jar came from -- which Modrinth project and version, which modpack put it
-there, and which other mod asked for it as a dependency.
+The server folder has a few small JSON files next to ``mods/``. They record which Modrinth
+project and version each jar came from, which modpack installed it, and which other mod needed
+it as a dependency.
 
-Every path goes through the server directory it is given (a Path here, a RemotePath
-for a server on another machine), never through open(), so it all works over SFTP.
+Every path is built from the server folder that is passed in, a Path here and a RemotePath for
+a server on another machine. Nothing uses open(), so all of it works over SFTP.
 """
 
 from __future__ import annotations
@@ -78,7 +78,8 @@ class ModState:
         self.root = root
 
     def _file(self, name: str) -> Any:
-        # No server folder yet (the tab is still loading) reads as empty and writes nowhere.
+        # Without a server folder, while the tab is still loading, reads are empty and nothing
+        # is written.
         return None if self.root is None else self.root / name
 
     # -- individually installed mods -------------------------------------------------
@@ -148,7 +149,7 @@ class ModState:
             pid = str(project_id).strip()
             if not pid:
                 continue
-            # An early release wrote the entry as a repr() string; read that back too.
+            # An early release wrote the entry as a repr() string. Read that too.
             if isinstance(item, str):
                 text = item.strip()
                 if text.startswith("{") and text.endswith("}"):
@@ -246,7 +247,7 @@ class ModState:
         return _write_json(self._file(DEPENDENCY_STATE_FILE), state)
 
     def record_dependencies(self, parent_filename: str, dep_versions: list) -> None:
-        """Remember that *parent_filename* pulled in each of *dep_versions*, and list them as mods."""
+        """Record that *parent_filename* needed each of *dep_versions*, and list them as mods."""
         parent_key = str(parent_filename).strip().lower()
         if not parent_key or not dep_versions:
             return
@@ -274,7 +275,7 @@ class ModState:
         self.write_dependencies(state)
 
     def dependents_of(self, filename: str) -> list[str]:
-        """Installed jars that asked for *filename* as a dependency."""
+        """Installed jars that have *filename* as a dependency."""
         key = str(filename).strip().lower()
         if not key:
             return []
@@ -283,7 +284,7 @@ class ModState:
         return [p for p in parents if p in installed]
 
     def forget_mod(self, removed_filename: str) -> None:
-        """Take a jar out of every bookkeeping file once it is gone from mods/."""
+        """Remove a jar from every record once it is gone from mods/."""
         key = str(removed_filename).strip().lower()
         if not key:
             return
@@ -307,7 +308,7 @@ class ModState:
         self.write_modpacks({"installed_projects": projects})
 
     def orphaned_dependencies(self, removed_filename: str) -> list[str]:
-        """Jars that only *removed_filename* needed. Ask before forget_mod, which erases the record."""
+        """Jars that only *removed_filename* needed. Call this before forget_mod, which deletes the record."""
         removed_key = str(removed_filename).strip().lower()
         if not removed_key:
             return []
@@ -332,7 +333,7 @@ def installed_jar_names(root: Any) -> list[str]:
 
 
 def find_jar(root: Any, filename: str) -> Any | None:
-    """The jar called *filename* in mods/, matched without regard to case."""
+    """The jar called *filename* in mods/, ignoring upper and lower case."""
     name = str(filename).strip()
     if root is None or not name or "/" in name or "\\" in name or name != Path(name).name:
         return None
@@ -400,7 +401,7 @@ def list_installed(root: Any) -> list[InstalledMod]:
 def plan_dependencies(
     root: Any, version: ModrinthVersion, mc_version: str, loader: str
 ) -> tuple[list[ModrinthVersion], list[ModrinthVersion]]:
-    """(dependencies still missing from mods/, every required dependency). Talks to Modrinth."""
+    """(dependencies missing from mods/, every required dependency). Asks Modrinth."""
     installed = {n.lower() for n in installed_jar_names(root)}
     deps = modrinth_client.resolve_required_dependencies(version.version_id, mc_version, loader=loader)
     own = version.filename.lower()
@@ -420,19 +421,18 @@ def download_mod(
     all_required_deps: list[ModrinthVersion],
     progress: ProgressCallback | None = None,
 ) -> int:
-    """Put *version* and its missing dependencies into mods/ and write them down.
+    """Download *version* and its missing dependencies into mods/ and record them.
 
-    Returns how many dependencies were downloaded. An older file of the same project
-    is removed first, so updating never leaves two versions side by side. Raises on a
-    failed download; the caller decides how to tell the user.
+    Returns how many dependencies were downloaded. An older file of the same project is
+    removed first, so an update never leaves two versions. Raises when a download fails.
     """
     state = ModState(root)
     folder = mods_dir(root)
     folder.mkdir(parents=True, exist_ok=True)
     installed = {n.lower() for n in installed_jar_names(root)}
 
-    # Each file gets an equal slice of the bar and fills its own slice by bytes,
-    # so a lone jar still moves instead of sitting at 0% and jumping to done.
+    # Every file gets an equal part of the bar and fills it by bytes. A single jar then shows
+    # progress too.
     total_files = len(deps_to_install) + 1
 
     def report_file(index: int, name: str):
@@ -440,7 +440,7 @@ def download_mod(
             if not progress:
                 return
             share = (done / size) if size else 0.0
-            detail = f"{name} — {index + 1}/{total_files}" if total_files > 1 else name
+            detail = f"{name} · {index + 1}/{total_files}" if total_files > 1 else name
             progress((index + share) / total_files, detail)
 
         return on_bytes
@@ -474,7 +474,7 @@ def download_mod(
 
 
 def configure_known_mod(manager: Any, info: Any, slug: str = "", title: str = "", project_id: str = "") -> None:
-    """Geyser, Floodgate and Simple Voice Chat need a config written to suit the tunnels."""
+    """Geyser, Floodgate and Simple Voice Chat need a config that fits the tunnels."""
     identifiers = {
         str(slug or "").strip().lower(),
         str(title or "").strip().lower().replace(" ", "-"),
@@ -499,7 +499,7 @@ def configure_known_mod(manager: Any, info: Any, slug: str = "", title: str = ""
 
 
 def remove_mod(root: Any, filename: str, remove_orphaned_dependencies: bool = True) -> tuple[bool, str]:
-    """Delete a jar from mods/ for good, and with it whatever only it needed."""
+    """Delete a jar from mods/, with the dependencies that only it needed."""
     jar = find_jar(root, filename)
     if jar is None:
         return False, _("There is no mod called {}.").format(filename)

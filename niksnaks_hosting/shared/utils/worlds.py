@@ -1,13 +1,11 @@
 """Which folders in a server folder are its worlds.
 
-One answer for everything that asks: the Files tab listing worlds, a backup choosing
-what to take, and a reset, import or restore choosing what to replace. When two copies
-of this rule drift apart, something gets deleted that was never a world.
+The Files tab, backups, resets, imports and restores all use this rule. If they had separate
+copies and one changed, something that is not a world could be deleted.
 
-level.dat is the evidence. Java and Bedrock both write one into every world. Folders
-such as data/, stats/ or region/ are not evidence: a modpack's kubejs/ and openloader/
-have a data/ folder as well, and treating them as worlds is how a world reset used to
-delete them.
+A folder with a level.dat is a world, because Java and Bedrock both write one into every
+world. Folders such as data/, stats/ or region/ do not count. A modpack's kubejs/ and
+openloader/ also have a data/ folder, and a world reset used to delete them.
 """
 
 from __future__ import annotations
@@ -18,11 +16,10 @@ WORLD_MARKERS = ("level.dat", "level.dat_old")
 
 
 def level_folder_name(level_name: str | None) -> str:
-    """*level_name* as the name of one folder inside the server, or "world" if it is not one.
+    """*level_name* as the name of one folder inside the server, or "world" if it is not valid.
 
-    server.properties is free text, and every caller joins this onto the server folder,
-    some of them to delete what is there. "", ".", ".." or a name with a slash in it
-    would point somewhere other than a world folder of its own.
+    server.properties is free text. Callers join this name to the server folder, and some
+    delete the result. "", ".", ".." or a name with a slash would point somewhere else.
     """
     name = (level_name or "").strip()
     if not name or name in (".", "..") or "/" in name or "\\" in name:
@@ -33,8 +30,8 @@ def level_folder_name(level_name: str | None) -> str:
 def is_world_dir(item, level_name: str) -> bool:
     """Whether *item* is a Minecraft world.
 
-    A world is a folder with a level.dat in it, or the folder server.properties names. A
-    server that has not saved yet may not have written that folder's level.dat.
+    That is a folder with a level.dat, or the folder that server.properties names. A server
+    that has not saved yet may not have written a level.dat there.
     """
     if not item.is_dir():
         return False
@@ -44,11 +41,10 @@ def is_world_dir(item, level_name: str) -> bool:
 
 
 def pick_world_dir(container, level_name: str) -> list:
-    """The world in *container*, as a list of zero or one folder.
+    """The world in *container*, as a list with one folder or none.
 
-    The folder server.properties names comes first. Without it, the first folder that is
-    a world by its level.dat is used. A world backup is read this way: it has no
-    server.properties of its own to name the folder.
+    The folder that server.properties names comes first. Without it, this is the first folder
+    with a level.dat. A world backup is read that way, because it has no server.properties.
     """
     preferred = container / level_name
     if is_world_dir(preferred, level_name):

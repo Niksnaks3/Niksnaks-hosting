@@ -15,7 +15,7 @@ def show_about_dialog(parent):
     about.set_developer_name("niksnaks3")
     about.set_license_type(Gtk.License.GPL_3_0)
     about.set_comments(
-        _("A modern application for creating, running, and managing Fabric Minecraft servers with ease.")
+        _("Create, run and manage Minecraft servers.")
     )
     if APP_WEBSITE:
         about.set_website(APP_WEBSITE)

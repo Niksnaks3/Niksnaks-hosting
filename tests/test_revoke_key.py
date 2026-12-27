@@ -1,8 +1,8 @@
 """Removing this app's key from authorized_keys never empties the file by accident.
 
-The script runs here under sh with a throwaway HOME, exactly as a host would run it.
+The script runs under sh with a temporary HOME, the same way a host runs it.
 
-Run with:  python -m unittest
+Run with: python -m unittest
 """
 
 from __future__ import annotations

@@ -1,22 +1,16 @@
-"""Put this install back the way it came, without reaching onto anybody else's machine.
+"""Reset this install to how it was after installation, without deleting anything on a host.
 
-A reset deletes the servers on this computer -- their worlds, their mods, every backup
-of them -- along with the settings, the cached downloads and the Java runtimes the app
-has collected since it was installed. It is the one thing here with no undo toast behind
-it, which is why the button that starts it says so in red and asks twice.
+A reset deletes the servers on this computer with their worlds, mods and backups. It also
+deletes the settings, the cached downloads and the Java runtimes the app installed. There is
+no undo, so the button is red and asks twice.
 
-What it deliberately does not delete is anything on a host. Those servers are on a real
-machine somewhere, very likely with people on it, and the folder belongs to that machine
-rather than to this app. They are forgotten exactly the way removing a host forgets them:
-the unit or task keeping each one alive goes on running, the folder is left alone, the
-host's own copy of Niksnaks-Hosting still has it, and adding the machine again later
-brings the lot back. The app's login key is handed back on the way out, because an
-install that has been wiped has no business still holding a credential on somebody's
-server.
+Servers on a host are only forgotten, the same as when that host is removed. The unit or task,
+the folder and the record in the host's own copy of this app all stay, and adding the host
+again brings the servers back. The app's login key is removed from each host, because a reset
+app should not keep access.
 
-The work is split the same way deleting one server is. Emptying the app's own records is
-quick and happens on the main thread; deleting a modded server folder is not, and would
-freeze the window for as long as it took, so that waits for a worker.
+Emptying the app's records is quick and runs on the main thread. Deleting server folders is
+slow and would freeze the window, so a worker does that.
 """
 
 from __future__ import annotations
@@ -35,23 +29,21 @@ from niksnaks_hosting.shared.utils.deletion import (
     robust_rmtree,
 )
 
-# Reporting (fraction, title, detail), the shape ProgressDialog.update already takes.
+# Reports (fraction, title, detail), the arguments of ProgressDialog.update.
 ProgressFn = Callable[[float, str, str], None]
 
-# The folders a first launch creates. They are emptied rather than removed: the app is
-# running with constants.py imported long ago, so putting them back is what makes the
-# data folder look like one the app has just made for itself -- and a leftover inside
-# one can be named and promised again, where a whole folder that would not go cannot.
+# The folders that a first launch makes. constants.py made them at import and does not run
+# again, so they are emptied and not removed. A file that will not delete can then also be
+# recorded by its own path.
 _SKELETON = (SERVERS_DIR, JRES_DIR, CACHE_DIR, TEMP_DIR)
 
-# Enough leftovers named in a message for somebody to go and look; past that the list
-# stops being something anyone reads.
+# How many leftover paths a message names. A longer list would not be read.
 _MAX_NAMED_LEFTOVERS = 3
 
 
 @dataclass
 class ResetPlan:
-    """What the records phase dealt with, and the folders the worker still has to delete."""
+    """What the records phase removed, and the folders the worker still has to delete."""
 
     server_dirs: list[Path] = field(default_factory=list)
     local_servers: int = 0
@@ -60,7 +52,7 @@ class ResetPlan:
 
 @dataclass
 class ResetReport:
-    """What survived a reset that was meant to leave nothing behind."""
+    """What a reset could not delete."""
 
     kept_keys: list[str] = field(default_factory=list)
     leftovers: list[str] = field(default_factory=list)
@@ -71,37 +63,34 @@ class ResetReport:
 
 
 def prepare(manager, preferences) -> ResetPlan:
-    """Empty the app's own records, and promise the folders that follow.
+    """Empty the app's own records, and journal the folders to delete.
 
-    Runs on the main thread, and everything in it is quick. Servers are killed rather
-    than asked to save first: the world is about to be deleted, so there is nothing left
-    worth waiting for. Their folders are only journaled here -- the deleting itself is
-    run()'s job -- which also means a crash between the two still leaves the promise
-    behind for the next launch to finish.
+    Runs on the main thread, and everything in it is quick. Servers are killed without saving,
+    because their worlds are about to be deleted. The folders are only journaled here and
+    run() deletes them, so after a crash in between the next launch finishes the work.
 
-    Settings are put back to their defaults first rather than last, so that anything
-    still holding the preferences object while the wipe runs can only ever write a fresh
-    install's values back out.
+    The settings go back to their defaults first. Any code that still saves the preferences
+    during the reset then writes the defaults.
     """
     preferences.reset_to_defaults()
 
-    # One blanket stop rather than one per server: a tunnel is a process on this
-    # computer, and nothing is about to be left for it to point at.
+    # One call that stops every tunnel. They are processes on this computer, and their servers
+    # are about to be deleted.
     manager.playit_manager.stop()
 
     plan = ResetPlan()
     for info in list(manager.servers):
         if info.is_remote:
-            # Not this app's to delete. forget_server leaves the unit or task, the
-            # folder, and the host's own record of it all exactly as they are.
+            # forget_server leaves the unit or task, the folder and the host's own record as
+            # they are.
             manager.forget_server(info.id)
             plan.remote_servers += 1
             continue
 
         server_dir = info.server_dir
-        # Journaled before the record goes, because the record is the only thing that
-        # knows where a server kept outside the data folder actually is. Once it is
-        # gone, the promise is all that would ever finish the job.
+        # Journal the folder before the record goes. Only the record knows where a server
+        # outside the data folder is, so without the journal that folder would never be
+        # deleted.
         register_pending_deletion(server_dir)
         manager.delete_server(info.id, delete_files=False)
         plan.server_dirs.append(server_dir)
@@ -111,12 +100,10 @@ def prepare(manager, preferences) -> ResetPlan:
 
 
 def run(plan: ResetPlan, hosts, progress: ProgressFn | None = None) -> ResetReport:
-    """Delete the files, hand the login keys back, and empty the data folder.
+    """Delete the files, remove the login keys, and empty the data folder.
 
-    Blocking, and slow by design; call it from a worker thread with a progress dialog
-    up. The order is the one clearing the host list already uses: every round trip to a
-    machine happens while it is still a host, and the list is emptied only once nothing
-    needs it again.
+    Blocks and can take long, so call it from a worker thread with a progress dialog. Every
+    round trip to a host happens before the host list is emptied, because it needs the list.
     """
     report = ResetReport()
     host_list = hosts.ssh_hosts() if hosts is not None else []
@@ -134,16 +121,14 @@ def run(plan: ResetPlan, hosts, progress: ProgressFn | None = None) -> ResetRepo
         step += 1
 
     if host_list:
-        # Imported here rather than at the top: a machine that never added a host has no
-        # reason to load the SSH stack at all, and a build that shipped without paramiko
-        # is no reason a reset should not still clear this computer.
+        # Imported here, because an app without hosts does not need the SSH modules. A build
+        # without paramiko can still reset this computer.
         from niksnaks_hosting.shared.remote.key_auth import KEY_PATH, revoke_key
 
         for host in host_list:
             say(_("Forgetting hosts"), _("Taking this app's key back off {}...").format(host.name))
-            # Only worth a round trip to a machine this app actually put its key on;
-            # otherwise an unreachable host holds the reset open for a connect timeout
-            # to revoke something that was never there.
+            # Only for a host this app installed its key on. Otherwise an unreachable host
+            # delays the reset for a connect timeout, to remove a key that was never there.
             if host.credentials.key_path == str(KEY_PATH):
                 try:
                     revoked = revoke_key(host)
@@ -154,8 +139,8 @@ def run(plan: ResetPlan, hosts, progress: ProgressFn | None = None) -> ResetRepo
             step += 1
 
     if hosts is not None:
-        # Safe from here: the registry takes its own lock and emits on the main thread,
-        # and nothing above needs a host to be listed any more.
+        # Safe on this thread. The registry has its own lock and emits on the main thread, and
+        # nothing above still needs the hosts.
         hosts.remove_all()
 
     say(_("Clearing settings and downloads"), str(DATA_DIR))
@@ -164,13 +149,11 @@ def run(plan: ResetPlan, hosts, progress: ProgressFn | None = None) -> ResetRepo
 
     clear_autostart()
 
-    # One path named once, however many passes tripped over it.
+    # Name each path once, even when several steps failed on it.
     report.leftovers = list(dict.fromkeys(report.leftovers))
 
-    # Promised again now that the journal has been rebuilt. Whatever was locked a moment
-    # ago -- the Java process that only just died, a scanner part way through a jar --
-    # gets swept on the next launch, which is the same second chance deleting a single
-    # server has always had.
+    # Record these paths again, because the journal was rebuilt. The next launch deletes what
+    # was locked just now, for example by a Java process that had only just ended.
     for path in report.leftovers:
         if os.path.lexists(path):
             register_pending_deletion(path)
@@ -180,16 +163,14 @@ def run(plan: ResetPlan, hosts, progress: ProgressFn | None = None) -> ResetRepo
 
 
 def wipe_data_dir() -> list[str]:
-    """Empty the app's data folder, leaving the skeleton a first launch would create.
+    """Empty the app's data folder, and keep the folders that a first launch makes.
 
-    Returns whatever would not go, which is not an error so much as a Windows fact of
-    life: a file somebody still has open survives, and gets promised to the next launch
-    by the caller.
+    Returns what could not be deleted. On Windows that can happen for a file that is still
+    open, and the caller records it for the next launch.
     """
-    # Read before the sweep and put back after it. A promise to delete something outside
-    # this folder -- a server somebody kept on another drive, still locked a moment ago
-    # -- is the one thing in here worth surviving a wipe, because the journal is the
-    # only record that it was ever meant to go.
+    # Read before the sweep and written back after it. An entry for a path outside this
+    # folder, such as a locked server on another drive, is the only record that the path must
+    # be deleted.
     outstanding = [path for path in pending_deletions() if not _inside_data_dir(path)]
 
     leftovers: list[str] = []
@@ -213,14 +194,11 @@ def wipe_data_dir() -> list[str]:
 
 
 def clear_autostart() -> None:
-    """Take the app back out of Windows' list of things to start at login.
+    """Remove the app from the programs that Windows starts at login.
 
-    The one piece of a reset that does not live in the data folder. Settings going back
-    to their defaults say the app should not open on startup, but the registry value was
-    written on some earlier launch and would sit there until another one happened --
-    which a reset does not get to assume will ever come. On Linux the same setting is
-    the portal's, and asking it anything here would put a permission dialog in the
-    middle of a wipe, so that one is left to the next launch to put right.
+    This registry value is not in the data folder. The default setting is off, but the value
+    would stay until the next launch. On Linux the portal manages this setting, and asking it
+    here would show a permission dialog during the reset, so the next launch handles it.
     """
     if sys.platform != "win32":
         return
@@ -233,7 +211,7 @@ def clear_autostart() -> None:
 
 
 def describe_leftovers(paths: list[str]) -> str:
-    """The leftover paths as something worth reading, however many of them there are."""
+    """The leftover paths as text for a message, with a limit on how many are named."""
     named = ", ".join(paths[:_MAX_NAMED_LEFTOVERS])
     extra = len(paths) - _MAX_NAMED_LEFTOVERS
     if extra <= 0:
@@ -251,7 +229,7 @@ def _entries(folder: Path) -> list[Path]:
 
 
 def _inside_data_dir(path: Path | str) -> bool:
-    """Whether the wipe below is already going to take care of *path*."""
+    """Whether emptying the data folder already deletes *path*."""
     root = os.path.normcase(os.path.abspath(str(DATA_DIR)))
     candidate = os.path.normcase(os.path.abspath(str(path)))
     return candidate == root or candidate.startswith(root + os.sep)

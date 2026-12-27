@@ -12,19 +12,18 @@ from typing import Any
 from niksnaks_hosting.shared.remote.paths import RemotePath
 from niksnaks_hosting.shared.remote.ssh_client import SshConnection, SshError
 
-# Reading a whole modpack a few kilobytes at a time spends the entire transfer waiting
-# on round trips. SFTP tops out well above this, but it is a sane per-read chunk.
+# The chunk size for reads. With only a few kilobytes per read, a modpack transfer spends most
+# of its time on round trips.
 TRANSFER_CHUNK = 262144
 
-# OpenSSH's SFTP server on Windows serves drives as /C:/Users/nik. Walking up from one
-# of those to create missing parents reaches /C: and then /, neither of which is a
-# directory anyone may create -- and a server that answers "permission denied" there
-# would fail the whole mkdir for a folder three levels down that was perfectly legal.
+# OpenSSH's SFTP server on Windows writes drives as /C:/Users/nik. Creating missing parents of
+# such a path reaches /C: and then /, and nobody may create those. "Permission denied" there
+# would make the whole mkdir fail, while the folder itself is allowed.
 _DRIVE_ROOT = re.compile(r"^/[A-Za-z]:/?$")
 
 
 def is_root(path: str) -> bool:
-    """Whether this is a place the filesystem starts, rather than a folder in it."""
+    """Whether this is the root of a filesystem and not a folder in it."""
     text = str(path)
     return text in ("", "/") or bool(_DRIVE_ROOT.match(text))
 
@@ -32,9 +31,8 @@ def is_root(path: str) -> bool:
 class SftpFs:
     """Filesystem operations on a host, over one SFTP session.
 
-    Every RemotePath ends up here. Missing files come back as None from stat rather
-    than as exceptions, because most callers are asking a question, not demanding a
-    file; the ones that do demand raise from RemotePath instead.
+    Every RemotePath uses this. stat returns None for a missing file, because most callers
+    only want to know whether it exists. Methods that need the file raise from RemotePath.
     """
 
     def __init__(self, connection: SshConnection) -> None:
@@ -83,8 +81,8 @@ class SftpFs:
             with self._lock:
                 return self._sftp().normalize(path)
         except Exception:
-            # normalize needs the path to exist; for one that does not, collapsing the
-            # dots ourselves is the same answer Path.resolve would give.
+            # normalize needs an existing path. For one that does not exist, remove the dots
+            # here, which gives the same result as Path.resolve.
             return posixpath.normpath(path)
 
     def listdir(self, path: str) -> list[str]:
@@ -126,7 +124,7 @@ class SftpFs:
             with self._lock:
                 self._sftp().mkdir(path, mode)
         except OSError as e:
-            # Something else may have created it between the check and the call.
+            # Something else may have created it after the check.
             if exist_ok and self.stat(path) is not None:
                 return
             raise SshError(f"Could not create {path} on {self.label}: {e}") from e
@@ -156,8 +154,8 @@ class SftpFs:
         try:
             with self._lock:
                 sftp = self._sftp()
-                # posix_rename replaces an existing target the way os.replace does;
-                # plain SFTP rename fails instead. Not every server offers it.
+                # posix_rename replaces an existing target, as os.replace does. The plain SFTP
+                # rename fails in that case. Not every server supports posix_rename.
                 try:
                     sftp.posix_rename(source, target)
                 except (AttributeError, OSError):
@@ -204,7 +202,7 @@ class SftpFs:
             raise SshError(f"Could not write {path} on {self.label}: {e}") from e
 
     def open(self, path: str, mode: str = "r", encoding: str | None = None) -> Any:
-        """A file handle on the host. Text modes are decoded here, as pathlib does."""
+        """Open a file on the host. Text modes are decoded here, as pathlib does."""
         binary = "b" in mode
         sftp_mode = mode.replace("b", "").replace("t", "") or "r"
         try:
@@ -265,10 +263,10 @@ class SftpFs:
 
     # ------------------------------------------------------------------ globbing
     def glob(self, base: RemotePath, pattern: str, recursive: bool) -> Iterator[RemotePath]:
-        """Path.glob and Path.rglob, done with listings rather than a shell.
+        """Path.glob and Path.rglob, done with folder listings.
 
-        Letting the remote shell expand a pattern would mean quoting user-supplied
-        names into a command line, so matching happens here instead.
+        A remote shell could expand the pattern, but then user-supplied names would have to be
+        quoted into a command line.
         """
         pattern = pattern.replace("\\", "/").strip("/")
         if not pattern:
@@ -308,7 +306,7 @@ class SftpFs:
 
 
 class _TextHandle:
-    """Decodes an SFTP handle's bytes, so read_text-style callers see str."""
+    """Decodes an SFTP handle's bytes, so callers of read_text and similar get str."""
 
     def __init__(self, handle: Any, encoding: str) -> None:
         self._handle = handle

@@ -1,16 +1,15 @@
-"""Impose a memory ceiling on a native server process.
+"""Set a memory limit on a native server process.
 
-A Java server gets ``-Xmx`` and the JVM enforces its own heap ceiling. Bedrock Dedicated
-Server is a native binary with no such flag, so the equivalent ceiling has to come from
-the operating system:
+A Java server gets ``-Xmx`` and the JVM enforces its own heap limit. Bedrock Dedicated Server
+is a native binary without such an option, so the operating system has to enforce it:
 
-* Windows -- a job object with ``ProcessMemoryLimit``, which caps committed memory.
-* POSIX   -- ``ulimit -d``, which since Linux 4.7 covers anonymous mappings and so tracks
-  heap growth rather than reserved address space.
+* Windows uses a job object with ``ProcessMemoryLimit``, which limits committed memory.
+* POSIX uses ``ulimit -d``. Since Linux 4.7 this includes anonymous mappings, so it follows
+  heap growth and not reserved address space.
 
-Both cap roughly what ``-Xmx`` caps. Neither collects garbage the way a JVM does: a
-process that genuinely needs more than the ceiling fails its allocation and dies, so the
-ceiling wants headroom over the server's real working set.
+Both limit about the same memory as ``-Xmx``. A native process has no garbage collector, so
+when it needs more than the limit, the allocation fails and it exits. Set the limit higher
+than the server normally uses.
 """
 
 from __future__ import annotations
@@ -34,11 +33,10 @@ def wrap_command(command: list[str], limit_mb: int) -> list[str]:
 
 
 def apply_to_process(pid: int, limit_mb: int):
-    """Cap a running Windows process. Returns a handle the caller must keep alive, or None.
+    """Limit a running Windows process. Returns a handle the caller must keep, or None.
 
-    The limit lasts as long as the process stays in the job object. The job is created
-    without ``KILL_ON_JOB_CLOSE`` so that closing the handle -- or quitting the app --
-    never takes a running server down with it.
+    The limit lasts as long as the process stays in the job object. The job has no
+    ``KILL_ON_JOB_CLOSE``, so closing the handle or quitting the app does not stop the server.
     """
     if sys.platform != "win32" or limit_mb < MIN_ENFORCEABLE_MB:
         return None

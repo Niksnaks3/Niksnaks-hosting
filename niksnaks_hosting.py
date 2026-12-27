@@ -77,11 +77,12 @@ def _configure_windows_app_identity() -> None:
         sys.exit(0)
 
 def _warm_slow_imports_in_background() -> None:
-    """Load the slow third-party modules on a spare core while the main thread
-    loads GTK. requests alone costs ~100ms of the boot when imported serially --
-    more on a cold start, with the virus scanner reading every file -- and the
-    backend managers pull it in before the window can appear. Overlapped with
-    the much longer GTK typelib load, it is close to free."""
+    """Import the slow third-party modules on a thread while the main thread loads GTK.
+
+    The backend managers import requests before the window appears. That takes about 100 ms,
+    and longer on a cold start when a virus scanner reads every file. GTK takes much longer to
+    load, so running both at once hides almost all of that time.
+    """
 
     def _work() -> None:
         try:
@@ -111,8 +112,8 @@ def _format_missing_gtk_message() -> str:
 
 def main():
     try:
-        # After the single-instance check, so a duplicate launch still exits
-        # without spinning anything up.
+        # After the single-instance check, so a duplicate launch exits without starting this
+        # thread.
         _configure_windows_app_identity()
         _warm_slow_imports_in_background()
         _configure_frozen_gtk_environment()

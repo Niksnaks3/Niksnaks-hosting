@@ -140,8 +140,8 @@ class JavaManager:
             if progress_callback:
                 progress_callback(0.75, _("Extracting JRE {}...").format(java_version))
 
-            # Unpacked next to its place, so an app that closes halfway leaves no
-            # incomplete Java that later passes for a working one.
+            # Unpacked next to its final folder, so quitting halfway leaves no incomplete Java
+            # that looks complete.
             unpacked = JRES_DIR / f"jre-{java_version}.new"
             if unpacked.exists():
                 shutil.rmtree(unpacked)

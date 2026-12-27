@@ -17,7 +17,7 @@ from niksnaks_hosting.shared.remote.ssh_client import CommandResult
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.remote.host import SshHost
 
-# Re-exported so nothing outside had to learn that these moved.
+# Exported again here, so existing imports keep working after the move.
 __all__ = [
     "CONSOLE_LOG",
     "STDIN_FIFO",
@@ -29,22 +29,18 @@ __all__ = [
     "unit_name",
 ]
 
-# Minecraft answers "stop" on stdin, and systemd cannot type it. The unit keeps a FIFO
-# open as the process's stdin so the app can push console commands into it, and stopping
-# writes "stop" there rather than sending a signal, so the world is saved on the way out.
-# The same name a server started by a copy of this app uses for its inbox, so appending
-# to it reaches the server either way -- straight down its stdin when a unit of ours is
-# holding the FIFO, and via the app that started it when it is a plain file.
+# Minecraft stops on "stop" at its stdin, which systemd cannot type. So the unit keeps a FIFO
+# open as the process's stdin. The app writes console commands to it, and stopping the unit
+# writes "stop" to it, so the world is saved. A server that a copy of this app runs uses the
+# same file name for its inbox, so adding a line works in both cases.
 STDIN_FIFO = CONSOLE_IN
 
 
 class SystemdService:
-    """Runs one server as a systemd user service on a remote host.
+    """Runs one server as a systemd user service on a host.
 
-    A user service is what lets a server outlive the SSH session that started it: the
-    app connects, asks systemd to start the unit, and can disconnect entirely while the
-    server keeps running. Lingering has to be enabled for the account, or systemd tears
-    the user's services down at logout.
+    A user service keeps running after the SSH session that started it. Lingering has to be
+    enabled for the account, or systemd stops the user's services at logout.
     """
 
     def __init__(self, host: SshHost, server_id: str, server_dir: str) -> None:
@@ -71,12 +67,12 @@ class SystemdService:
 
     # --------------------------------------------------------------- installation
     def write_unit(self, description: str, exec_args: list[str], ram_mb: int) -> None:
-        """Write (or rewrite) the unit file and reload systemd so it takes effect."""
+        """Write the unit file and reload systemd so it takes effect."""
         command = shlex.join(exec_args)
 
-        # sh -c holds the FIFO open for writing on a spare descriptor. Without that,
-        # the server would see end-of-file the moment the last console writer left and
-        # would treat it as the console closing.
+        # sh -c holds the FIFO open for writing on an extra descriptor. Otherwise the server
+        # sees end-of-file as soon as the last writer closes it, and treats the console as
+        # closed.
         wrapped = (
             f"exec 3<> {shlex.quote(self.fifo_path)}; "
             f"exec {command} <&3 >> {shlex.quote(self.log_path)} 2>&1"
@@ -111,7 +107,7 @@ WantedBy=default.target
         self._systemctl("daemon-reload")
 
     def enable_autostart(self, enabled: bool, description: str = "") -> None:
-        # The unit file already has its description; enabling a unit never rewrites it.
+        # description is not used, because enabling a unit does not rewrite its file.
         self._systemctl("enable" if enabled else "disable", f"{self.unit}.service")
 
     # -------------------------------------------------------------------- control
@@ -122,8 +118,8 @@ WantedBy=default.target
         )
 
     def stop(self) -> None:
-        # ExecStop types "stop" into the console, so systemd waits for a clean save
-        # rather than killing a server mid-write.
+        # ExecStop sends "stop" to the console, so systemd waits for the save and does not
+        # kill the server.
         self._systemctl("stop", f"{self.unit}.service", timeout=STOP_GRACE_SECONDS + 30)
 
     def kill(self) -> None:
@@ -133,17 +129,15 @@ WantedBy=default.target
         self.host.run(["kill", "-9", str(int(pid))], timeout=30)
 
     def take_warnings(self) -> list[str]:
-        # Writing a unit needs nothing this account might lack, so there is never
-        # anything to report here.
+        # Writing a unit needs no special rights, so there is never anything to report.
         return []
 
     def send_console(self, line: str) -> None:
-        """Type a line into the running server's console.
+        """Send a line to the running server's console.
 
-        Appended rather than written over: for the FIFO one of our own units holds open
-        the two are the same thing, but for the plain file a copy of this app uses when
-        it runs the server itself, overwriting would drop a command sent a moment ago
-        that had not been picked up yet.
+        The line is appended. For the FIFO of our own unit that makes no difference. For the
+        plain file of a copy of this app, overwriting would lose an earlier command that was
+        not read yet.
         """
         text = line.rstrip("\n") + "\n"
         self.host.run_shell(
@@ -152,16 +146,15 @@ WantedBy=default.target
         )
 
     def send_console_file(self, line: str) -> None:
-        # One inbox, whoever is running the server: there is nothing to do differently.
+        # The inbox is the same, whoever runs the server.
         self.send_console(line)
 
     def pid_alive(self, pid: int) -> bool:
-        """Whether a process on the host is still doing anything.
+        """Whether a process on the host is still running. A zombie counts as ended.
 
-        A zombie is deliberately not alive, which rules out `kill -0`: a server started
-        by the far machine's own copy of this app is that app's child and stays in the
-        process table until it is reaped, so a stop would go on waiting long after the
-        world had been written out and the process had exited.
+        This rules out `kill -0`. A server started by the host's own copy of this app stays in
+        the process table until that app reaps it, so a stop would keep waiting after the
+        server has exited.
         """
         script = (
             f"state=$(ps -o stat= -p {int(pid)} 2>/dev/null | head -n1); "
@@ -172,8 +165,8 @@ WantedBy=default.target
         try:
             return self.host.run_shell(script, timeout=20).ok
         except Exception:
-            # No answer is not evidence the process has gone, and saying it has would
-            # have the app report a running server as stopped every time the link blips.
+            # No answer does not mean the process has ended. Treating it so would show a
+            # running server as stopped after every connection problem.
             return True
 
     # ---------------------------------------------------------------------- state
@@ -203,12 +196,11 @@ WantedBy=default.target
         )
 
     def follow_console(self, tail_lines: int = 0):
-        """A channel streaming the console log as it is written.
+        """A channel that streams the console log while it is written.
 
-        With no *tail_lines* this starts from the top of the file, which is right after
-        a start: the log is truncated there, so the whole file is this run. Picking up a
-        server that was already going asks for a screenful instead, because that file
-        can be days long and none of it has been shown yet.
+        Without *tail_lines* it starts at the top of the file. That is right after a start,
+        which empties the log. For a server that was already running the file can hold days of
+        output, so the caller asks for a screenful.
         """
         where = f"-n {int(tail_lines)}" if tail_lines else "-n +1"
         return self.host.connection.open_stream(
@@ -220,12 +212,11 @@ WantedBy=default.target
         return result.stdout
 
     def foreign_process_pid(self) -> int:
-        """A JVM already running out of this folder that this unit did not start.
+        """The pid of a JVM in this folder that this unit did not start, or 0.
 
-        The far machine may have its own copy of this app, which starts servers as plain
-        child processes systemd knows nothing about. Matching on the working directory
-        rather than the command line catches those too, since the folder is the thing
-        that must not be opened twice.
+        The host's own copy of this app starts servers as child processes that systemd does
+        not know. Matching on the working directory finds those too. The command line would
+        not.
         """
         mine = self.state().pid
         script = (
@@ -253,10 +244,9 @@ WantedBy=default.target
 
 
 def ensure_user_manager(host: SshHost) -> tuple[bool, str]:
-    """Check the account can run user services that survive logout.
+    """Check that the account can run user services that keep running after logout.
 
-    Without lingering, systemd stops every user service the moment the SSH session
-    ends, which would kill a server the instant the app disconnects.
+    Without lingering, systemd stops every user service when the SSH session ends.
     """
     if not host.which("systemctl"):
         return False, _("{} has no systemd, so servers cannot be kept running there.").format(host.name)
@@ -280,11 +270,11 @@ def ensure_user_manager(host: SshHost) -> tuple[bool, str]:
 
 
 def _escape_specifiers(unit_text: str) -> str:
-    """systemd expands %h, %i and friends in unit files, so a literal % has to be doubled.
+    """Double every % for systemd, which expands %h, %i and others in unit files.
 
-    A server folder or Java path is free to contain a percent sign, and an unescaped one
-    would silently turn into something else entirely -- or refuse to load the unit.
+    A server folder or Java path can contain a percent sign. Without this it would change into
+    something else, or the unit would not load.
     """
     body = unit_text.replace("%", "%%")
-    # Only values are escaped; there are no specifiers in the section headers or keys.
+    # Only values are escaped, because section headers and keys have no specifiers.
     return body

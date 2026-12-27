@@ -35,9 +35,9 @@ class ServerDetailView(Gtk.Box):
         self._perf_view: PerformanceView | None = None
         self._props_view: PropertiesView | None = None
         self._files_view: FilesView | None = None
-        # Which server the Files tab was last pointed at. Reading a server's folder is
-        # the expensive part of that tab -- a run of SFTP calls for one on another
-        # computer -- so it is not done for a tab nobody is looking at.
+        # The server the Files tab was last loaded for. Loading reads the server's folder,
+        # which on another computer is a series of SFTP calls, so it waits until the tab is
+        # open.
         self._files_view_server_id = ""
 
         self._toolbar_view = Adw.ToolbarView()
@@ -197,7 +197,7 @@ class ServerDetailView(Gtk.Box):
                 self._files_view.set_server(server_info, self._server_manager)
                 self._files_view_server_id = server_info.id
             else:
-                # Left for _on_tab_changed to do when somebody actually opens the tab.
+                # _on_tab_changed loads it when somebody opens the tab.
                 self._files_view_server_id = ""
 
         self._update_toggle_for_selected(selected.status if selected else ServerStatus.STOPPED)

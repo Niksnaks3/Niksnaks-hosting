@@ -37,8 +37,8 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         self._player_rows_by_group: dict[Gtk.Widget, list[Gtk.Widget]] = {}
         self._whitelist_list_rows: list[Adw.ExpanderRow] = []
         self._banned_list_rows: list[Adw.ExpanderRow] = []
-        # Bumped whenever a different server is shown, so an answer that arrives from a
-        # slow machine after the user has moved on is dropped instead of drawn.
+        # Raised whenever another server is shown, so a late answer from a slow host is
+        # dropped.
         self._server_files_generation = 0
 
         scrolled = Gtk.ScrolledWindow()
@@ -235,12 +235,12 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
     def _apply_edition_layout(self) -> None:
         bedrock = self._is_bedrock_server()
 
-        # A Bedrock Edition server has no Java port to tunnel, and Simple Voice Chat is a
-        # Java mod; only the Bedrock (UDP) tunnel applies.
+        # A Bedrock server has no Java port to tunnel, and Simple Voice Chat is a Java mod.
+        # Only the Bedrock (UDP) tunnel applies.
         self._tunnel_domain_row.set_visible(not bedrock)
         self._voicechat_domain_row.set_visible(not bedrock)
 
-        # Bedrock names it the allow list, and ships no ban list at all.
+        # Bedrock calls it the allow list and has no ban list.
         for group in self._whitelist_groups:
             group.set_title(_("Allow List") if bedrock else _("Whitelist"))
         for row in self._whitelist_toggle_rows:
@@ -258,12 +258,11 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         self._refresh_player_lists()
 
     def _server_dir(self):
-        """The server's folder, on whichever machine that happens to be.
+        """The server's folder, on whichever machine it is.
 
-        Handed back as ServerInfo built it. Rebuilding it as a Path pointed this view at
-        a folder of the same name on this computer, which for a server on another one is
-        not there -- and raised before the tab had finished loading, so selecting a
-        remote server left the whole detail view half-built.
+        Returned as ServerInfo built it. Rebuilding it as a Path pointed at a folder of the
+        same name on this computer. For a remote server that folder does not exist, and the
+        error left the detail view half built.
         """
         if not self._server_info:
             return None
@@ -282,11 +281,10 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         return cfg.get_bool(self._whitelist_property(), False)
 
     def _refresh_whitelist_status(self):
-        """Show whether the whitelist is on, reading it off whichever machine it is on.
+        """Show whether the whitelist is on, read from the machine the server is on.
 
-        For a server on another computer that is a file over SFTP, which on a machine
-        that is asleep answers with a connect timeout -- so the reading is done on a
-        thread and only the switch is set back here.
+        For a server on another computer this reads a file over SFTP, which can take a whole
+        connect timeout. So the read runs on a thread and only the switch is set here.
         """
         self._read_server_files(self._read_whitelist_enabled, self._apply_whitelist_status, False)
 
@@ -297,7 +295,7 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
         self._suppress_whitelist_toggle = False
 
     def _read_server_files(self, read, show, fallback):
-        """Read one thing out of the server's folder and show it when it arrives."""
+        """Read one thing from the server's folder and show it when it arrives."""
         info = self._server_info
         generation = self._server_files_generation
         read_then_show(
@@ -321,14 +319,14 @@ class ConnectView(Gtk.Box, LocalIpMixin, PlayersMixin, PlayitMixin):
             cfg.set_value(self._whitelist_property(), enabled)
             cfg.save()
         except Exception:
-            # Nothing was written -- a server on a computer that is switched off ends up
-            # here -- so the switch goes back to what the file still says.
+            # Nothing was written, for example because the host is switched off. Set the
+            # switch back to what the file says.
             self._apply_whitelist_status(not enabled)
             self._toast(_("Could not save"))
             return
 
-        # A running server reads the file only when it starts, so it is told as well:
-        # the switch takes effect now instead of at the next restart.
+        # A running server only reads the file at start, so send the command as well. The
+        # switch then takes effect now.
         process = self._server_manager.get_process(self._server_info.id)
         if process and process.is_running:
             process.send_command(self._whitelist_switch_command(enabled))

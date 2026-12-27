@@ -6,9 +6,8 @@ const cssEscape = (s) => (window.CSS && CSS.escape ? CSS.escape(s) : String(s).r
 
 // ---------------------------------------------------------------- talking to the app
 
-// The version of the app this page was served by. When the app is updated underneath an
-// open tab, the routes may have changed shape, so the page reloads itself once instead of
-// running the old script against the new app.
+// The version of the app that served this page. After an update of the app the routes may
+// have changed, so an open tab reloads once and does not keep the old script.
 const PAGE_VERSION = (document.querySelector('meta[name="app-version"]') || {}).content || "";
 
 function checkAppVersion(res) {
@@ -301,7 +300,7 @@ function paintSidebar(s) {
   if (!a) return;
   a.querySelector(".dot").className = `dot ${s.status}`;
   a.querySelector(".players").textContent = s.status === "running" ? `${s.players}/${s.max_players}` : "";
-  a.title = `${s.name} — ${STATUS_LABEL[s.status] || s.status}`;
+  a.title = `${s.name} · ${STATUS_LABEL[s.status] || s.status}`;
 }
 
 function renderTable() {
@@ -425,8 +424,8 @@ function applyServerPatch(id, patch) {
   }
 }
 
-// The pulse: one request for every server's numbers, feeding the dashboard table,
-// the host card and the sidebar dots. Faster on the dashboard, slower elsewhere.
+// One request for the figures of every server, used by the dashboard table, the host card
+// and the sidebar dots. Runs more often on the dashboard than on other pages.
 function startPulse() {
   stopPulse();
   pulse();
@@ -438,7 +437,7 @@ function restartPulse() { if (state.pulseTimer) startPulse(); }
 function setLive(ok) {
   const el = $("dash-sync");
   el.classList.toggle("off", !ok);
-  el.title = ok ? "Live" : "Not updating — lost the connection to the app";
+  el.title = ok ? "Live" : "Not updating. Lost the connection to the app";
   el.querySelector(".sync-text").textContent = ok ? "Live" : "Not updating";
 }
 
@@ -474,8 +473,7 @@ async function power(id, action) {
   try {
     await api("POST", `/api/servers/${id}/${action}`);
     toast({ start: "Starting…", stop: "Stopping…", restart: "Restarting…" }[action]);
-    // The request went through, so the process is on its way; the stream or the
-    // next pulse brings the real status shortly.
+    // The request was accepted. The stream or the next poll brings the real status.
     applyServerPatch(id, { status: action === "stop" ? "stopping" : "starting" });
   } catch (err) { toast(err.message); }
 }
@@ -509,7 +507,7 @@ function showServer(id, tab) {
   }
   setPage("server");
   renderHeader();
-  // Mods are a Java Edition thing; every server has settings.
+  // Only Java Edition has mods. Every server has settings.
   $("tab-btn-mods").hidden = !state.current.has_mods;
   if (!state.current.has_mods && tab === "mods") tab = "console";
   switchTab(tab);
@@ -568,10 +566,9 @@ function paintStatsNote() {
   $("stats-note").hidden = !text;
 }
 
-// Opens the event stream first and only then asks for the console history, buffering
-// whatever the stream delivers in between; the part of the buffer the snapshot
-// already contains is dropped, so nothing is lost or shown twice. A reconnect after a
-// network blip goes through the same path and re-syncs the console.
+// Opens the event stream first and then asks for the console history. Output that arrives
+// in between is buffered, and the part that the history already has is dropped, so no line
+// is lost or shown twice. A reconnect does the same.
 function openEvents(id, visit) {
   if (state.events) state.events.close();
   const es = new EventSource(`/api/servers/${id}/events`);
@@ -716,7 +713,7 @@ $("command-form").addEventListener("submit", async (e) => {
   } catch (err) { toast(err.message); }
 });
 
-// Up/Down walk through the commands sent earlier, like a shell.
+// Up and Down go through the commands sent earlier, as in a shell.
 $("command").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
   const n = state.commands.length;
@@ -853,7 +850,7 @@ window.addEventListener("resize", drawCharts);
 
 // ---------------------------------------------------------------- mods
 
-// Remove buttons and the hint depend on the status; called again whenever it changes.
+// The Remove buttons and the hint depend on the status, so call this whenever it changes.
 function paintModsState() {
   if (!state.current) return;
   const stopped = state.current.status === "stopped";
@@ -1058,7 +1055,7 @@ async function loadSettings() {
 
   paintAdminSettings(data);
 
-  // A new version reinstalls the server, so the updater is an admin's, like the backups.
+  // A new version reinstalls the server, so only administrators get the updater and the backups.
   $("update-panel").hidden = !data.admin;
   if (!data.admin) return;
   $("update-current").textContent = `Now on ${data.mc_version}`;
@@ -1185,8 +1182,8 @@ $("icon-file").addEventListener("change", (e) => {
 $("icon-save").addEventListener("click", async () => {
   const file = state.iconFile;
   if (!file || !state.current) return;
-  // The app refuses more than 4 MB; saying so here beats an upload cut off halfway.
-  if (file.size > 4 * 1024 * 1024) { toast("That picture is too large; pick one under 4 MB"); return; }
+  // The app refuses more than 4 MB. Checking here gives a clear message before the upload.
+  if (file.size > 4 * 1024 * 1024) { toast("That picture is too large. Pick one under 4 MB"); return; }
   const id = state.current.id;
   $("icon-save").disabled = true;
   try {
@@ -1218,7 +1215,7 @@ $("motd-form").addEventListener("submit", async (e) => {
     await api("POST", `/api/servers/${id}/settings/motd`, { motd: $("motd").value });
     if (state.settings) state.settings.motd = $("motd").value;
     toast(state.current.status === "running"
-      ? "Message of the day saved — restart the server to show it"
+      ? "Message of the day saved. Restart the server to show it"
       : "Message of the day saved");
   } catch (err) { toast(err.message); }
   $("motd-save").disabled = false;
@@ -1254,7 +1251,7 @@ async function runUpdate(id, mcVersion, loaderVersion) {
   const finish = (message, failed) => {
     state.updating = false;
     toast(message);
-    // The version, the loader and the mod list all just moved; reload the lot.
+    // The version, the loader and the mod list have changed, so reload them all.
     refreshServers().catch(() => {});
     if (state.current && state.current.id === id) {
       $("update-progress").hidden = !failed;
@@ -1289,7 +1286,7 @@ $("ram-form").addEventListener("submit", async (e) => {
     if (state.settings) state.settings.ram_mb = ramMb;
     refreshServers().catch(() => {});
     toast(state.current.status === "running"
-      ? `Memory set to ${ramMb} MB — restart the server to use it`
+      ? `Memory set to ${ramMb} MB. Restart the server to use it`
       : `Memory set to ${ramMb} MB`);
   } catch (err) { toast(err.message); }
   $("ram-save").disabled = false;

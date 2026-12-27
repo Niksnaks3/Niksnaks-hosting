@@ -1,8 +1,7 @@
-"""The "which computer" form, shared by the Hosts dialog and the create-server wizard.
+"""The form for adding a host, shared by the Hosts dialog and the create-server wizard.
 
-Both places ask for the same six things and then have to do the same careful dance --
-add the host, check it can actually run a server, and undo the add when it cannot --
-so both the rows and that dance live here rather than being written twice.
+Both ask for the same six fields and then do the same steps. They add the host, check that it
+can run a server, and remove it again if it cannot.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ class HostDraft:
 
 @dataclass
 class HostForm:
-    """The rows of one host form, kept together so callers can read them back."""
+    """The rows of one host form, kept together so callers can read them."""
 
     box: Gtk.Box
     name: Adw.EntryRow
@@ -110,7 +109,7 @@ def set_host_form_editable(form: HostForm, editable: bool) -> None:
 
 
 def host_draft(form: HostForm) -> HostDraft | None:
-    """What was typed, or None when it is not yet enough to try connecting."""
+    """What was typed, or None when it is not enough to try connecting."""
     hostname = form.hostname.get_text().strip()
     username = form.username.get_text().strip()
     if not hostname or not username:
@@ -134,7 +133,7 @@ def host_draft(form: HostForm) -> HostDraft | None:
 
 
 def host_form_error(form: HostForm) -> str:
-    """Why host_draft() came back empty, phrased for the person who typed it."""
+    """Why host_draft() returned None, as a message for the user."""
     if not form.hostname.get_text().strip():
         return _("Enter the address of the computer to connect to.")
     if not form.username.get_text().strip():
@@ -149,17 +148,16 @@ def add_host_and_verify(
     on_done: Callable[[object, str], None],
     still_wanted: Callable[[], bool] | None = None,
 ) -> None:
-    """Add the host, check it can run a server, and set it up to reconnect on its own.
+    """Add the host, check that it can run a server, and set up key login.
 
-    Returns straight away; the work happens on a daemon thread and both callbacks are
-    handed back on the main loop. *still_wanted* lets a caller that has moved on -- the
-    wizard user who pressed Back -- drop a late answer. The bookkeeping is deliberately
-    not gated on it: a host that failed must be removed whether or not anyone is still
-    looking, or it is stranded in hosts.json with no password and no way back.
+    Returns at once. The work runs on a daemon thread and both callbacks run on the main loop.
+    *still_wanted* lets a caller drop a late answer, such as a wizard where the user pressed
+    Back. A host that failed is removed even then, or it would stay in hosts.json with no
+    password and no way to log in.
 
-    on_done receives (host, detail). A None host means it could not be used and detail
-    says why. A host with a non-empty detail worked, but something non-fatal is worth
-    saying -- in practice, that key login could not be set up.
+    on_done receives (host, detail). When host is None the host cannot be used, and detail
+    says why. When host is set and detail is not empty, the host works but key login could not
+    be set up.
     """
 
     def wanted() -> bool:
@@ -198,7 +196,7 @@ def add_host_and_verify(
             to_main(lambda: on_done(None, detail))
             return
 
-        # The key it answered with is trusted from here on.
+        # From here on this host must answer with the same key.
         hosts.trust_current_key(host.id)
         warning = _install_key(hosts, host, draft, report)
         to_main(lambda: on_done(host, warning))
@@ -207,15 +205,15 @@ def add_host_and_verify(
 
 
 def _install_key(hosts: HostsManager, host, draft: HostDraft, report: Callable[[str], None]) -> str:
-    """Spend the typed password on a key, so no later launch has to ask for one.
+    """Use the typed password to install a key, so no later launch has to ask for it.
 
-    Returns "" when there is nothing to say, or a sentence explaining why this host will
-    only work until the app closes.
+    Returns "" when that worked, or a sentence that says why this host only works until the
+    app closes.
     """
     from niksnaks_hosting.shared.remote.key_auth import ensure_key_auth
 
-    # Nothing to convert. A host given a key file already reconnects on its own, and one
-    # given neither is leaning on an SSH agent that will still be there next time.
+    # There is no password to replace. A host with a key file reconnects by itself, and one
+    # with neither uses an SSH agent that will be there next time too.
     if draft.key_path or not draft.password:
         return ""
 
@@ -230,8 +228,8 @@ def _install_key(hosts: HostsManager, host, draft: HostDraft, report: Callable[[
         hosts.set_key_path(host.id, host.credentials.key_path)
         return ""
 
-    # It still works right now -- it just cannot be reconnected to without being asked
-    # again, so the password is held for this session rather than thrown away.
+    # The host works now but cannot reconnect after a restart, so keep the password for this
+    # session.
     hosts.set_password(host.id, draft.password)
     return _(
         "Servers on {} will work until you close the app. It could not be set up to "

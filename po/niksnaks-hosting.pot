@@ -147,9 +147,7 @@ msgid "Auto backup skipped: {}"
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:23
-msgid ""
-"A modern application for creating, running, and managing Fabric Minecraft "
-"servers with ease."
+msgid "Create, run and manage Minecraft servers."
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/dialogs/about.py:28
@@ -347,13 +345,13 @@ msgstr ""
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:346
 #: niksnaks_hosting/gtk_ui/views/properties_view.py:392
 #, python-brace-format
-msgid "Java {} needed - system Java {} can be used"
+msgid "Java {} needed. System Java {} can be used."
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:350
 #: niksnaks_hosting/gtk_ui/views/properties_view.py:395
 #, python-brace-format
-msgid "Java {} needed - will be downloaded automatically"
+msgid "Java {} needed. It is downloaded automatically."
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/dialogs/create_server.py:366
@@ -1643,7 +1641,7 @@ msgstr ""
 #: niksnaks_hosting/gtk_ui/views/files/mixins/backups_mixin.py:265
 #, python-brace-format
 msgid ""
-"Restore “{}”?\n"
+"Restore \"{}\"?\n"
 "\n"
 msgstr ""
 
@@ -1976,7 +1974,7 @@ msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/mods_mixin.py:1345
 #, python-brace-format
-msgid "Remove “{}”?"
+msgid "Remove \"{}\"?"
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/players_mixin.py:39
@@ -2152,7 +2150,7 @@ msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/worlds_mixin.py:329
 #, python-brace-format
-msgid "Delete dimension “{}”? This cannot be undone."
+msgid "Delete dimension \"{}\"? This cannot be undone."
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/files/mixins/worlds_mixin.py:340
@@ -2731,9 +2729,7 @@ msgid "Welcome to Niksnaks-Hosting"
 msgstr ""
 
 #: niksnaks_hosting/gtk_ui/views/welcome_view.py:66
-msgid ""
-"Create and manage your Fabric Minecraft servers\n"
-"with an easy-to-use interface."
+msgid "Create and manage Minecraft servers."
 msgstr ""
 
 #: niksnaks_hosting/shared/backend/download_manager.py:98

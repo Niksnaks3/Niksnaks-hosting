@@ -57,11 +57,10 @@ class LocalIpMixin:
         return _("Not available")
 
     def _local_connect_port(self) -> int | None:
-        """Port LAN players must type in, or None when the client's default is right.
+        """The port LAN players must type in, or None when the client's default is right.
 
-        Bedrock clients always ask for a port, and the Bedrock default (19132) differs
-        from the Java one, so spell it out rather than leaving players to guess. A Java
-        server needs it named too once it has been moved off the port clients assume.
+        Bedrock clients always ask for a port, and its default (19132) differs from Java's. A
+        Java server's port is shown only when it is not the default.
         """
         server_info = getattr(self, "_server_info", None)
         manager = getattr(self, "_server_manager", None)
@@ -87,8 +86,8 @@ class LocalIpMixin:
             self._toast(_("Local IP not available"))
             return
 
-        # A moved Java server needs host:port in the one address field the client offers;
-        # Bedrock has a separate port field, so its address stays the bare IP.
+        # A Java client has one address field, so a changed port needs host:port. Bedrock has
+        # a separate port field, so its address stays the bare IP.
         server_info = getattr(self, "_server_info", None)
         port = self._local_connect_port()
         if port and server_info and not is_bedrock(server_info.edition):

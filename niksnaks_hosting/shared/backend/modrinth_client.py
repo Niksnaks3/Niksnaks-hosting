@@ -386,17 +386,15 @@ def download_to(
     timeout: float = 120.0,
     on_bytes: Callable[[int, int], None] | None = None,
 ) -> None:
-    """Fetch a file to *dest*, reporting (bytes so far, bytes expected) as it goes.
+    """Fetch a file to *dest*, reporting (bytes so far, bytes expected).
 
-    A total of 0 means the server did not say how big the file is, so a caller drawing
-    a bar has nothing to divide by and should pulse instead.
+    A total of 0 means the server did not give the size, so a progress bar should pulse.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
 
-    # A transfer that dies halfway must not leave a truncated jar behind that later
-    # scans read as installed, so the bytes land beside the target and only move into
-    # place once the download has finished.
+    # Download to a file beside the target and move it into place when it is complete. A
+    # half-finished jar at the target would count as installed.
     part = dest.with_name(dest.name + ".part")
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT) as resp:
@@ -412,10 +410,9 @@ def download_to(
                     if on_bytes:
                         on_bytes(done, total)
 
-            # Reading in chunks means a connection that drops partway just looks like
-            # the end of the file, so the length has to be checked by hand. A jar that
-            # is short by a few kilobytes fails at class-load time on the server, which
-            # is a far worse place to find out about it than here.
+            # When reading in chunks, a dropped connection looks like the end of the file, so
+            # check the length. The server fails to load the classes of a jar that is cut
+            # short.
             if total and done != total:
                 raise OSError(f"Download ended early: got {done} of {total} bytes from {url}")
 
@@ -518,8 +515,7 @@ def install_modpack(
                 if not target:
                     continue
 
-                # The server's picture belongs to whoever set it, and a pack does not
-                # get to replace one the user chose.
+                # A pack does not replace a picture the user chose.
                 if is_pack_protected_icon(server_root, target):
                     continue
 

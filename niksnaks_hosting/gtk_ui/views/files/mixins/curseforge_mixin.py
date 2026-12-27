@@ -28,7 +28,7 @@ class CurseForgeMixin:
         return str(mod_id).strip() in self._curseforge_entries()
 
     def _curseforge_managed_mod_names(self) -> set[str]:
-        """Jar names owned by an installed pack, so they are not also listed on their own."""
+        """Jar names that belong to an installed pack, so they are not also listed on their own."""
         names: set[str] = set()
         for entry in self._curseforge_entries().values():
             names.update(entry.get("mods", []))
@@ -130,15 +130,15 @@ class CurseForgeMixin:
         self._mod_state().forget_curseforge_pack(mod_id)
 
         self._rebuild_lists()
-        # The pack's config and scripts stay behind; only its mods are ours to remove.
+        # Only the pack's mods are removed. Its config and scripts stay.
         self._toast(_("Deleted {} ({} mod files removed)").format(title, removed))
 
     # ---------------------------------------------------------------- browse page
     def _curseforge_loader(self) -> str:
-        """The loader the browser is filtering on.
+        """The loader the browser filters on.
 
-        Normally the server's own, so it only ever lists packs that server can run. A
-        loader tab pins it to one loader instead, and offers to switch the server over.
+        Normally the server's own, so it only lists packs that server can run. A loader tab
+        sets a fixed loader and offers to switch the server to it.
         """
         return self._curseforge_loader_override or self._server_loader()
 
@@ -226,7 +226,7 @@ class CurseForgeMixin:
             (_("Name"), curseforge_client.SORT_NAME),
         ]
         selected_sort_idx = [0]
-        # Filled in from the API once it answers; index 0 always means "no filter".
+        # Filled in when the API answers. Index 0 always means "no filter".
         category_items: list[tuple[str, int]] = [(_("Any category"), 0)]
         selected_cat_idx = [0]
 
@@ -781,7 +781,7 @@ class CurseForgeMixin:
                     bits.append(entry.file_date[:10])
                 if entry.file_length:
                     bits.append(_format_size(entry.file_length))
-                # A server pack is the author's own server build, so it is the one to want.
+                # Prefer the server pack, which is the author's own server build.
                 bits.append(_("server pack") if entry.server_pack_file_id else _("client pack"))
                 meta = Gtk.Label(label=" · ".join(bits), xalign=0.0)
                 meta.add_css_class("caption")
@@ -824,7 +824,7 @@ class CurseForgeMixin:
 
     # ------------------------------------------------------------------- install
     def _start_curseforge_install(self, hit, pack_file, set_btn) -> None:
-        """Confirm, then install in the background. *pack_file* None means newest compatible."""
+        """Confirm, then install in the background. *pack_file* None means the newest compatible one."""
         from niksnaks_hosting.shared.backend import curseforge_client
 
         if self._is_running():
@@ -880,7 +880,7 @@ class CurseForgeMixin:
             dialog.present(self.get_root())
 
         def gate(chosen):
-            """A pack for another loader never installs onto this server unasked."""
+            """Ask first when the pack is for another loader than the server's."""
             if not chosen or loader == normalize_loader(info.loader_type):
                 confirm(chosen)
                 return
@@ -903,10 +903,9 @@ class CurseForgeMixin:
         threading.Thread(target=resolve, daemon=True).start()
 
     def _confirm_loader_switch(self, info, hit, pack_file, set_btn, target_loader: str, then_install) -> None:
-        """Ask before converting the server, because the pack alone cannot make it run.
+        """Ask before converting the server to the pack's loader.
 
-        Nothing is installed until the user says yes: a pack from a loader tab lands on a
-        server built for another loader only by explicit choice.
+        Nothing is installed until the user agrees.
         """
         current_name = get_loader_display_name(info.loader_type)
         target_name = get_loader_display_name(target_loader)
@@ -938,7 +937,7 @@ class CurseForgeMixin:
         dialog.present(self.get_root())
 
     def _run_loader_switch(self, info, hit, set_btn, target_loader: str, then_install) -> None:
-        """Convert the server to *target_loader*, then hand back to the pack install."""
+        """Convert the server to *target_loader*, then continue with the pack install."""
         op_token = self._begin_mod_operation(info)
         if not op_token:
             self._alert(_("No server selected"), _("Select a server before installing a modpack."))
@@ -958,8 +957,8 @@ class CurseForgeMixin:
                 self._alert(_("Could not switch loader"), message)
                 return
 
-            # The server is a different server now; the row subtitles and the pack list
-            # both read from it, and the install that follows needs the new loader.
+            # The server has another loader now. The row subtitles, the pack list and the
+            # install that follows all need it.
             self._refresh_modpack_row_subtitles()
             self._rebuild_lists()
             self._toast(_("Switched to {}").format(target_name))

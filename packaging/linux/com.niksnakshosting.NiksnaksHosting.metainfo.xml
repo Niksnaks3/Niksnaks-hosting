@@ -11,15 +11,14 @@
   <update_contact>niksnaks3@outlook.com</update_contact>
   <description>
     <p>
-      Niksnaks-Hosting simplifies the process of creating and managing Minecraft servers on Linux.
-      It removes technical barriers by automating the installation of necessary server 
-      files and handling the required Java runtimes for you.
+      Niksnaks-Hosting creates and runs Minecraft servers. It downloads the server files and
+      the Java version each server needs.
     </p>
     <ul>
-      <li>Built-in Modrinth browser for easy discovery and mod installation</li>
-      <li>Integrated Playit support for hosting without manual port forwarding</li>
-      <li>Graphical interface for viewing performance and editing server properties</li>
-      <li>Dedicated tools to create and restore server backups</li>
+      <li>Find and install mods from Modrinth</li>
+      <li>Share a server through a Playit tunnel, without port forwarding</li>
+      <li>See the performance of a server and edit its properties</li>
+      <li>Make and restore backups</li>
     </ul>
   </description>
   <categories>

@@ -82,9 +82,8 @@ def _world_dirs(server_root: Path) -> list[Path]:
 
     level_name = _configured_level_name(server_root)
 
-    # Bedrock keeps its worlds one level down, in worlds/<level-name>/. Which folders
-    # count as worlds is decided in one place for this tab and the backend both: the
-    # backup button below zips what this returns.
+    # Bedrock keeps its worlds in worlds/<level-name>/. This tab and the backend share one
+    # rule for which folders are worlds, because the backup button zips what this returns.
     bedrock_root = server_root / BEDROCK_WORLDS_DIR
     if bedrock_root.is_dir():
         found = pick_world_dir(bedrock_root, level_name)
@@ -96,7 +95,7 @@ def _world_dirs(server_root: Path) -> list[Path]:
 def _world_dimension_dirs(world_dir: Path) -> list[tuple[str, Path]]:
     dims: list[tuple[str, Path]] = []
 
-    # Bedrock stores every dimension in a single LevelDB, so the world folder is the only entry.
+    # Bedrock stores every dimension in one LevelDB, so the world folder is the only entry.
     if (world_dir / "db").is_dir():
         return [("Overworld", world_dir)]
 

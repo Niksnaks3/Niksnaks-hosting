@@ -19,20 +19,21 @@ from niksnaks_hosting.shared.utils.worlds import pick_world_dir
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.backend.server_manager import ServerInfo
 
-# Bedrock ships worlds as .mcworld; our own exports and backups are plain .zip.
+# Bedrock worlds come as .mcworld. This app's own exports and backups are plain .zip.
 WORLD_ARCHIVE_SUFFIXES = (".mcworld", ".zip")
 
 HOST_UNPACK_PREFIX = ".niksnaks-hosting-unpack-"
 HOST_IMPORT_PREFIX = ".niksnaks-hosting-import-"
 HOST_STAGING_PREFIXES = (HOST_UNPACK_PREFIX, HOST_IMPORT_PREFIX)
-# A whole server's backup can take a slow host well past the usual ten minutes to unpack.
+# Unpacking the backup of a whole server can take a slow host longer than the usual ten
+# minutes.
 HOST_UNPACK_TIMEOUT = 3600.0
 
 
 def _restore_exec_bits(archive: zipfile.ZipFile, destination: Path) -> None:
-    """Re-apply execute permissions, which zipfile.extractall drops.
+    """Set the execute permissions again, which zipfile.extractall drops.
 
-    A Bedrock server restored from a backup is unlaunchable without this.
+    Without this, a Bedrock server restored from a backup cannot start.
     """
     if sys.platform == "win32":
         return
@@ -50,11 +51,11 @@ def safe_extract_zip(
     destination: Path,
     on_progress: Callable[[int, int, str], None] | None = None,
 ) -> None:
-    """Extract *archive* into *destination*, refusing entries that escape it.
+    """Extract *archive* into *destination*, refusing entries that would end up outside it.
 
-    With *on_progress* the members come out one at a time so the caller can report
-    (done, total, name); extractall is faster but says nothing while it works, and a
-    world of a few gigabytes takes long enough that silence reads as a hang.
+    With *on_progress* the files are extracted one at a time, to report (done, total, name).
+    extractall is faster but reports nothing, and a world of a few gigabytes then looks like a
+    hang.
     """
     destination.mkdir(parents=True, exist_ok=True)
     root = destination.resolve()
@@ -79,12 +80,11 @@ def copy_tree_with_progress(
     destination: Path,
     on_file: Callable[[str], None] | None = None,
 ) -> None:
-    """Copy a file or a whole directory, announcing each file as it lands.
+    """Copy a file or a whole folder, reporting each file.
 
-    shutil.copytree does the same job without the per-file callback, which is what
-    makes a restore look frozen for the minute or two it runs. Descending a level at a
-    time keeps every destination built from its own parent, because a staging path that
-    mixes separators is not something relative_to can be trusted to take apart.
+    shutil.copytree has no callback per file, so a restore would show no progress for a minute
+    or two. Going down one level at a time builds every target from its own parent.
+    relative_to is not reliable on a staging path with mixed separators.
     """
     if not source.is_dir():
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +98,7 @@ def copy_tree_with_progress(
         copy_tree_with_progress(item, destination / item.name, on_file=on_file)
 
 def count_files(root: Path) -> int:
-    """Files under *root*, for turning a copy loop into a fraction."""
+    """The number of files under *root*, for the progress of a copy."""
     return sum(len(files) for _parent, _subdirs, files in os.walk(root))
 
 
@@ -106,8 +106,8 @@ def remove_world_folders(info: ServerInfo, *folders: Path) -> None:
     """Delete the world folders that a reset, an import or a restore replaces.
 
     Only the folders named here are touched. Raises OSError if one cannot be removed
-    completely, because the new world is copied in on top and the rest of the old one
-    would be mixed into it.
+    completely, because the new world is copied to the same place and would be mixed with the
+    old one.
     """
     for folder in folders:
         if not (folder.exists() or folder.is_symlink()):
@@ -122,13 +122,13 @@ def remove_world_folders(info: ServerInfo, *folders: Path) -> None:
 
 
 def remove_on_host_quietly(host, path) -> None:
-    """Clean up after an import or restore. A failure here must not hide how that went."""
+    """Clean up after an import or restore. A failure here must not hide the result."""
     with contextlib.suppress(Exception):
         host.ops.remove_tree(host, str(path))
 
 
 def sweep_host_leftovers(info: ServerInfo) -> None:
-    """Delete what an earlier import or restore left in the server folder when it was cut off."""
+    """Delete what an interrupted import or restore left in the server folder."""
     host = info.host
     for item in info.server_dir.iterdir():
         if item.name.startswith(HOST_STAGING_PREFIXES):
@@ -155,9 +155,9 @@ def unpack_on_host(info: ServerInfo, archive):
 
 
 def _paths_overlap(a: Path, b: Path) -> bool:
-    """Whether one of two folders on this computer is, or is inside, the other."""
+    """Whether one of two folders on this computer is the other, or is inside it."""
     if not (isinstance(a, Path) and isinstance(b, Path)):
-        # A folder on a host and one chosen here cannot be the same folder.
+        # A folder on a host and one chosen here cannot be the same.
         return False
     a, b = a.resolve(), b.resolve()
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
@@ -193,23 +193,23 @@ def world_dirs(server_root: Path) -> list[Path]:
 
     level_name = configured_level_name(server_root)
 
-    # Bedrock keeps its worlds one level down, in worlds/<level-name>/.
+    # Bedrock keeps its worlds in worlds/<level-name>/.
     bedrock_root = server_root / BEDROCK_WORLDS_DIR
     if bedrock_root.is_dir():
         found = pick_world_dir(bedrock_root, level_name)
         if found:
             return found
 
-    # The world the server actually loads, not whatever sorts first: with a level-name
-    # other than "world", that used to be a stale copy, or a modpack folder.
+    # The world the server loads, and not the first one by name. With a level-name other than
+    # "world", that used to be an old copy or a modpack folder.
     return pick_world_dir(server_root, level_name)
 
 
 def _find_world_root(extracted: Path) -> Path | None:
-    """Locate the world inside an extracted archive.
+    """Find the world inside an extracted archive.
 
-    A .mcworld puts level.dat straight at the archive root, while our own world
-    zips nest it one level down under the world folder's name.
+    A .mcworld has level.dat at the top of the archive. This app's own world zips have it one
+    level down, in the world's folder.
     """
     if is_importable_world_dir(extracted):
         return extracted
@@ -226,7 +226,7 @@ def reset_world(info: ServerInfo, seed: str = "", level_type: str = "") -> tuple
     root = info.server_dir
     bedrock = is_bedrock(info.edition)
     level_name = configured_level_name(root)
-    # Bedrock regenerates worlds/<level-name>/ on next boot and keeps its own name.
+    # Bedrock makes worlds/<level-name>/ again at the next start and keeps the name.
     container = root / BEDROCK_WORLDS_DIR if bedrock else root
     world_dir = container / (level_name or "Bedrock level") if bedrock else root / "world"
 
@@ -283,8 +283,8 @@ def _replace_world(info: ServerInfo, src: Path) -> tuple[bool, str]:
     container = root / BEDROCK_WORLDS_DIR if bedrock else root
     dst = container / (level_name or "Bedrock level") if bedrock else root / "world"
     replaced = (container / level_name, dst)
-    # The folders deleted to make room could hold the very world being imported: the
-    # server's own world, picked in the file chooser. Deleting first would lose both.
+    # The world being imported can be inside the folders that are about to be deleted, when
+    # the user picks the server's own world. Deleting first would lose both.
     if any(_paths_overlap(src, folder) for folder in replaced):
         return False, _("This is the server's own world folder. Choose a copy stored somewhere else.")
     if info.is_remote:
@@ -293,7 +293,7 @@ def _replace_world(info: ServerInfo, src: Path) -> tuple[bool, str]:
         container.mkdir(parents=True, exist_ok=True)
         remove_world_folders(info, *replaced)
     except OSError as e:
-        # Nothing has been copied yet, so there is nothing to clean up either.
+        # Nothing has been copied yet, so there is nothing to clean up.
         return False, str(e)
 
     try:
@@ -341,8 +341,8 @@ def _replace_world_on_host(info: ServerInfo, src: Path, container, dst, replaced
 
 
 def _point_config_at_world(root, bedrock: bool, src: Path) -> None:
-    # Bedrock worlds carry their settings inside the level, not in server.properties,
-    # and their level.dat is not the Java NBT format this reader understands.
+    # Bedrock worlds keep their settings in the level and not in server.properties. Their
+    # level.dat is not the Java NBT format that this reader understands.
     if bedrock:
         return
     from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
@@ -374,8 +374,8 @@ def export_world(info: ServerInfo, world: str | Path, destination: str | Path) -
         dest = dest.with_name(dest.name + ".zip")
     dest.parent.mkdir(parents=True, exist_ok=True)
 
-    # Minecraft only recognises a .mcworld whose contents sit at the archive
-    # root; our own .zip exports keep the wrapping world folder.
+    # Minecraft only accepts a .mcworld with its contents at the top of the archive. This
+    # app's own .zip exports keep the world's folder.
     flat = dest.suffix.lower() == ".mcworld"
 
     try:

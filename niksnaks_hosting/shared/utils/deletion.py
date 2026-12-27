@@ -1,16 +1,13 @@
-"""Deletion that actually deletes.
+"""Delete files and folders completely, also when a file is locked or the app quits.
 
-shutil.rmtree(ignore_errors=True) reports nothing and, on Windows, leaves things
-behind routinely: a file carrying the read-only attribute refuses deletion outright,
-and a file still held open -- by the Java process that only just died, by the
-antivirus scanning it, by the search indexer -- refuses it for a moment longer than
-the one attempt it gets. robust_rmtree strips the read-only bit and retries through
-those windows.
+shutil.rmtree(ignore_errors=True) often leaves files behind on Windows without reporting it. A
+read-only file cannot be deleted, and a file that is still open cannot be deleted until it is
+closed. That can be the Java process that has just ended, a virus scanner or the search
+indexer. robust_rmtree clears the read-only bit and tries again for a few seconds.
 
-The other way files survive a delete is the app quitting first: the undo toast holds
-the real deletion back for a few seconds, and quitting inside that window used to
-orphan the files forever. Paths waiting to be deleted are therefore journaled, and
-the journal is replayed on the next launch (and flushed once more at quit).
+Files can also stay behind when the app quits during the few seconds of an undo toast. So
+every path that waits for deletion is written to a journal. The journal is handled at quit and
+again at the next launch.
 """
 
 from __future__ import annotations
@@ -30,23 +27,22 @@ from niksnaks_hosting.shared.utils.constants import DATA_DIR
 
 PENDING_DELETIONS_FILE = DATA_DIR / "pending-deletions.json"
 
-# Where the Files view parks a deleted file for the length of its undo toast. Content
-# only lives here during that window, so whatever a launch finds inside is an
-# interrupted deletion and gets finished.
+# Where the Files tab puts a deleted file while its undo toast is shown. Anything found here
+# at launch is an interrupted deletion, and is deleted.
 TRASH_DIR_NAME = ".niksnaks-hosting-trash"
 
-# Pauses between attempts: long enough in total (~4s) to outlive a virus scanner or
-# indexer holding a file, short enough not to feel like a hang.
+# Waits between attempts. Together about 4 s, enough for a virus scanner or indexer to let go
+# of a file, and short enough not to look like a hang.
 _RETRY_DELAYS = (0.2, 0.5, 1.0, 2.3)
 
 _journal_lock = threading.Lock()
 
 
 def _os_path(path: Path | str) -> str:
-    """*path* as the OS calls want it; on Windows in extended-length form.
+    """*path* for operating system calls. On Windows in the extended-length form.
 
-    Modpacks nest libraries deep enough that a server directory can hold paths past
-    MAX_PATH, which the plain form cannot delete; the \\\\?\\ form is exempt.
+    Libraries in a modpack can make a path longer than MAX_PATH. The normal form cannot delete
+    those, and the \\\\?\\ form can.
     """
     p = os.path.abspath(str(path))
     if sys.platform == "win32" and not p.startswith("\\\\?\\"):
@@ -55,25 +51,27 @@ def _os_path(path: Path | str) -> str:
 
 
 def extended_path(path: Path | str) -> Path:
-    """*path* made absolute, and on Windows in the form MAX_PATH does not limit."""
+    """*path* made absolute, and on Windows in the form without the MAX_PATH limit."""
     return Path(_os_path(path))
 
 
 def _canonical(path: Path | str) -> str:
-    """One spelling per path, so journal entries can be compared."""
+    """One way to write each path, so journal entries can be compared."""
     return os.path.normcase(os.path.abspath(str(path)))
 
 
 def _make_writable_and_retry(func, failed_path, exc) -> None:
-    """rmtree onexc handler. Read-only entries refuse deletion on Windows, and an
-    unwritable parent directory refuses it everywhere; take ownership of both and
-    try the failed operation once more. Failures are left for the retry loop."""
+    """rmtree onexc handler that makes the path writable and tries once more.
+
+    Windows refuses to delete a read-only file, and every system refuses when the parent
+    folder is not writable, so both are changed. The retry loop handles what still fails.
+    """
     if isinstance(exc, FileNotFoundError):
         return
     for target in (failed_path, os.path.dirname(failed_path)):
         try:
-            # chmod follows symlinks, and a link's target may live outside the tree
-            # being deleted; a failing link is always the parent's problem anyway.
+            # chmod follows symlinks, and the target of a link can be outside the tree. When
+            # deleting a link fails, the parent folder is the cause anyway.
             if os.path.islink(target):
                 continue
             os.chmod(target, stat.S_IRWXU)
@@ -96,12 +94,11 @@ def _delete_single(target: str) -> None:
 
 
 def robust_rmtree(path: Path | str, max_attempts: int = 1 + len(_RETRY_DELAYS)) -> bool:
-    """Remove a file or a whole tree and report whether it is really gone.
+    """Remove a file or a whole folder and return whether it is really gone.
 
-    Never raises. A symlink is unlinked, not followed, so a link inside a trash
-    folder cannot reach out and delete what it points at.
+    Never raises. A symlink itself is removed and not what it points at.
     """
-    # A RemotePath is neither, and its str() would name a folder on this computer.
+    # A RemotePath is neither, and its str() would be a path on this computer.
     if not isinstance(path, (str, os.PathLike)):
         return False
     target = _os_path(path)
@@ -143,7 +140,7 @@ def _store_journal(entries: list[str]) -> None:
 
 
 def register_pending_deletion(path: Path | str) -> None:
-    """Promise that *path* will be deleted, surviving a quit or crash in between."""
+    """Record that *path* must be deleted, so it still happens after a quit or crash."""
     if is_remote(path):
         raise TypeError("only folders on this computer can be registered for deletion")
     entry = os.path.abspath(str(path))
@@ -155,7 +152,7 @@ def register_pending_deletion(path: Path | str) -> None:
 
 
 def unregister_pending_deletion(path: Path | str) -> None:
-    """Take the promise back -- the deletion was undone."""
+    """Remove the record, because the deletion was undone."""
     canonical = _canonical(path)
     with _journal_lock:
         entries = _load_journal()
@@ -165,22 +162,20 @@ def unregister_pending_deletion(path: Path | str) -> None:
 
 
 def pending_deletions() -> list[str]:
-    """Every path still promised for deletion.
+    """Every path that still has to be deleted.
 
-    For a caller that has to take the journal apart and put the promise back together
-    afterwards -- a reset empties the data folder the journal itself lives in, and a
-    path outside that folder would otherwise lose the only thing that would ever
-    finish deleting it.
+    A reset empties the data folder, and the journal is in that folder. It uses this to write
+    the journal again afterwards, or a path outside the folder would never be deleted.
     """
     with _journal_lock:
         return _load_journal()
 
 
 def delete_registered(path: Path | str, max_attempts: int = 1 + len(_RETRY_DELAYS)) -> bool:
-    """Delete *path* and, once it is really gone, clear its journal entry.
+    """Delete *path* and remove its journal entry once it is gone.
 
-    On failure the entry stays, and the next launch tries again. Blocking; call
-    from a worker thread.
+    On failure the entry stays and the next launch tries again. Blocks, so call it from a
+    worker thread.
     """
     if robust_rmtree(path, max_attempts=max_attempts):
         unregister_pending_deletion(path)
@@ -189,18 +184,18 @@ def delete_registered(path: Path | str, max_attempts: int = 1 + len(_RETRY_DELAY
 
 
 def purge_pending_deletions(live_server_dirs: Iterable[Path | str], max_attempts: int = 1 + len(_RETRY_DELAYS)) -> None:
-    """Finish every deletion a previous run promised but never carried out.
+    """Finish every deletion that a previous run did not.
 
-    A journal entry that is -- or contains -- a live server's directory is dropped
-    without deleting anything: the only way that happens is a delete that was
-    undone. The trash folder inside each live server is emptied too, since nothing
-    in there can still be undone. Blocking; call from a worker thread.
+    An entry that is a live server's folder, or contains one, is dropped without deleting
+    anything, because that delete was undone. The trash folder in each live server is emptied
+    too, since nothing in there can be undone any more. Blocks, so call it from a worker
+    thread.
     """
     live = [_canonical(d) for d in live_server_dirs]
 
-    # The trash folders are listed before the slow work starts: at launch that is
-    # before the user can soft-delete anything, so a delete made later in the
-    # session -- whose undo toast may still be up -- can never land in this sweep.
+    # List the trash folders before the slow work starts. The user cannot have deleted
+    # anything yet at that point, so a file deleted later, with its undo toast still on
+    # screen, is not in this list.
     trash_leftovers: list[Path] = []
     for server_dir in live_server_dirs:
         trash = Path(server_dir) / TRASH_DIR_NAME
@@ -221,8 +216,8 @@ def purge_pending_deletions(live_server_dirs: Iterable[Path | str], max_attempts
             settled.add(canonical)
 
     if settled:
-        # Deletions registered while this ran must survive, so re-read and remove
-        # only what was actually dealt with.
+        # Entries added while this ran must stay, so read the journal again and remove only
+        # what was handled.
         with _journal_lock:
             current = _load_journal()
             _store_journal([e for e in current if _canonical(e) not in settled])

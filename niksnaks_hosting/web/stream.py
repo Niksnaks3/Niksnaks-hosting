@@ -1,9 +1,8 @@
-"""Console lines and status changes, fanned out to browsers as Server-Sent Events.
+"""Sends console lines and status changes to browsers as Server-Sent Events.
 
-The backend emits its signals on the GTK main thread. A handler here must therefore
-do nothing but drop a line in a queue and return; the HTTP thread serving the browser
-takes it from there. A browser that has fallen far behind loses old lines rather than
-stalling the app.
+The backend emits its signals on the GTK main thread, so a handler here only puts the line in
+a queue and returns. The HTTP thread of each browser reads from that queue. A browser that is
+far behind loses old lines, so it cannot slow the app down.
 """
 
 from __future__ import annotations
@@ -96,7 +95,7 @@ class EventHub:
             _offer(q, line)
 
     def stream(self, server_id: str, stop: threading.Event) -> Iterator[bytes]:
-        """SSE frames for one browser; yields a comment every 15 s so proxies keep the line open."""
+        """SSE frames for one browser. Sends a comment every 15 s so proxies keep the connection open."""
         q = self.subscribe(server_id)
         try:
             yield b"retry: 3000\n\n"

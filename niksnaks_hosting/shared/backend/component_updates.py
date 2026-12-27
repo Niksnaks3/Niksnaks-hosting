@@ -89,7 +89,7 @@ def _update_entry(project_id: str, meta: dict, version: ModrinthVersion) -> dict
 def update_compatible(
     info: ServerInfo, target_mc_version: str, plan: Plan, loader_type: str | None = None
 ) -> tuple[int, int]:
-    """Install the releases scan found. Returns how many updates worked and how many failed."""
+    """Install the releases that scan found. Returns how many updates worked and how many failed."""
     root = info.server_dir
     records = ModState(root)
     loader = normalize_loader(loader_type) if loader_type else info.loader_type

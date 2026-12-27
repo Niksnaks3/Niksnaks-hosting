@@ -18,9 +18,9 @@ def configured_level_name(server_root: Path) -> str:
 
 class ConfigManager:
     def __init__(self, server_dir: Any):
-        # A folder on another machine arrives as a RemotePath and has to stay one;
-        # rebuilding it as a Path would read this computer's disk at the same
-        # spelling, which is how a remote server ends up silently editing nothing.
+        # A folder on another machine arrives as a RemotePath and has to stay one. Rebuilt as
+        # a Path it would point at this computer's disk, and edits would never reach the
+        # server.
         self.server_dir = server_dir if is_remote(server_dir) else Path(server_dir)
         self.properties_path = self.server_dir / "server.properties"
         self._lines: list[str] = []
@@ -50,13 +50,11 @@ class ConfigManager:
         return dict(self._properties)
 
     def try_load(self) -> bool:
-        """Load the properties, or say it could not be done. Never raises.
+        """Load the properties and return whether that worked. Never raises.
 
-        For a server on another machine the read fails when the machine is not
-        answering, which is not the same as the file being empty. Nothing is marked as
-        loaded in that case, so a later save() reads it properly first or refuses --
-        writing back what little was in memory would be how a server.properties gets
-        truncated by a computer having been asleep.
+        A read fails when the host does not answer, which is different from an empty file.
+        Nothing is marked as loaded then, so a later save() reads the file first or refuses.
+        Otherwise it would overwrite server.properties with the few values in memory.
         """
         try:
             self.load()
@@ -119,9 +117,10 @@ class ConfigManager:
             self._properties[key] = str(value)
 
     def add_missing(self, defaults: dict[str, str]) -> list[str]:
-        """Write each of *defaults* the file does not have yet, leaving every other key alone.
+        """Write each of *defaults* that the file does not have yet, and leave every other key
+        alone.
 
-        Returns the "key=value" settings it added, so the caller can say what it did.
+        Returns the "key=value" settings it added.
         """
         if not self._loaded:
             self.load()

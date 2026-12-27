@@ -198,8 +198,8 @@ class JavaUpdateDialog(_UpdateDialog):
         if java.is_java_available(needed):
             return _("Java {} ✓ Available").format(needed)
         if java.system_java_version and java.system_java_version >= needed:
-            return _("Java {} needed - system Java {} can be used").format(needed, java.system_java_version)
-        return _("Java {} needed - will be downloaded automatically").format(needed)
+            return _("Java {} needed. System Java {} can be used.").format(needed, java.system_java_version)
+        return _("Java {} needed. It is downloaded automatically.").format(needed)
 
     def _load_loader_versions(self, mc_version: str) -> None:
         if mc_version and mc_version == self._loader_options_for:
@@ -229,8 +229,8 @@ class JavaUpdateDialog(_UpdateDialog):
         self._allow_next()
 
     def _newer_loaders(self, options: list[LoaderVersionOption]) -> list[LoaderVersionOption]:
-        # Forge and NeoForge renumber their builds per Minecraft version, so "newer than
-        # what is installed" is meaningless for them and every build stays on offer.
+        # Forge and NeoForge number their builds per Minecraft version, so a build cannot be
+        # compared with the installed one. Every build is offered.
         installed = self._info.loader_version
         if uses_installer(self._info.loader_type) or not installed:
             return list(options)
@@ -338,9 +338,8 @@ class BedrockUpdateDialog(_UpdateDialog):
 
         self._cancel_btn.connect("clicked", lambda *_args: self.close())
         self._primary_btn.connect("clicked", self._on_update)
-        # Asked for the machine the server is on: version numbers match across
-        # platforms but the downloads do not, and a Windows host handed a Linux
-        # build's URL ends up with a folder full of files it cannot run.
+        # Asked for the machine the server is on. Version numbers match across platforms but
+        # the downloads do not, and a Windows host cannot run a Linux build.
         threading.Thread(
             target=lambda: _on_main_thread(self._show_versions, manager.bedrock_versions(info)), daemon=True
         ).start()

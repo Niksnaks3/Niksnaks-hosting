@@ -1,9 +1,8 @@
 """Live numbers about a running server: CPU, memory, uptime and ticks per second.
 
-Shared by the Performance tab and the web panel so both read the same figures. One
-ServerStats per process: psutil's cpu_percent is a delta since the previous call, and
-the TPS value is pieced together from console lines, so neither survives being asked
-by two readers each holding their own copy.
+The Performance tab and the web panel share one ServerStats per process. psutil's cpu_percent
+measures since the previous call, and the TPS value is built from console lines, so two
+separate readers would get wrong values.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ _TPS_RE = re.compile(r"TPS.*?(\d+\.?\d*)")
 class StatsSample:
     status: str
     pid: int | None
-    cpu_percent: float | None  # None when there is nothing to measure (remote host, no psutil)
+    cpu_percent: float | None  # None when it cannot be measured (remote host, no psutil)
     rss_mb: float | None
     uptime_s: float | None
     tps: float | None  # None for Bedrock, which never reports it
@@ -42,10 +41,10 @@ class StatsSample:
 
 
 def host_sample() -> dict | None:
-    """CPU and memory use of this computer as a whole, for the panel's dashboard.
+    """CPU and memory use of this whole computer, for the panel's dashboard.
 
-    None without psutil. The CPU figure is psutil's delta since the previous call, so
-    the first answer after start-up is 0.
+    None without psutil. psutil measures CPU since the previous call, so the first value after
+    start-up is 0.
     """
     if not HAS_PSUTIL:
         return None
@@ -68,7 +67,7 @@ class ServerStats:
         self._psutil_process = None
         self._tps = 20.0
         self._cpu_count = (psutil.cpu_count() or 1) if HAS_PSUTIL else 1
-        # The process outlives any one reader, so this handler is never disconnected.
+        # The process exists longer than any reader, so this handler is never disconnected.
         process.connect("output-received", self._on_output)
 
     @property
@@ -79,8 +78,8 @@ class ServerStats:
         proc = self._process
         pid = proc.pid if proc.is_running else None
         cpu = rss = uptime = None
-        # A remote server's pid belongs to the other machine; psutil would measure a
-        # stranger here, or nothing at all.
+        # A remote server's pid belongs to the other machine. psutil here would find another
+        # process or none.
         if HAS_PSUTIL and pid and not proc.is_remote:
             try:
                 if self._psutil_process is None or self._psutil_process.pid != pid:

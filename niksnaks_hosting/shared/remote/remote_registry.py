@@ -1,16 +1,13 @@
-"""Tell the far machine's own copy of this app about the servers made on it from here.
+"""Tell the host's own copy of this app about the servers made on it from here.
 
-A server this app creates on a host is a real server on that machine: the folder is
-there, the unit is there, and the copy of this app installed over there could run it
-perfectly well -- it simply does not know it exists, because the only record of it is in
-this app's servers.json. This writes that record into the host's servers.json too, so a
-server made from here shows up over there like any other, and either end can start it,
-stop it and watch its console.
+A server this app makes on a host has its folder and its unit there, so the copy of this app
+on that machine could run it. But the only record is in this app's servers.json. This module
+writes the record into the host's servers.json too, and then both can start it, stop it and
+show its console.
 
-Only servers this app made on the host are written. One that came the other way, taken
-in from the host's own list, already has a record over there that belongs to the far
-app; overwriting it with this app's copy would quietly undo things that app owns, such
-as whether it starts the server at login.
+Only servers made from here are written. An adopted server already has a record on the host
+that belongs to the other copy. Overwriting it could undo settings such as whether the server
+starts at login.
 """
 
 from __future__ import annotations
@@ -25,11 +22,9 @@ from niksnaks_hosting.shared.remote.remote_adopt import CONFIG_NAME, remote_data
 if TYPE_CHECKING:
     from niksnaks_hosting.shared.remote.host import SshHost
 
-# Where each host keeps its data. Finding it is several round trips, and it does not
-# move while the app is open -- so a folder that was found is remembered for good, and
-# "there is no install over there" only until the window below has passed. That machine
-# may be having this app installed on it right now, and re-asking every few minutes
-# costs nothing next to leaving it out of everything for the rest of the session.
+# The data folder of each host. Finding it takes several round trips. A folder that was found
+# is remembered until the app closes. "Not installed" is only remembered for the time below,
+# because someone may be installing the app on that machine.
 _data_dirs: dict[str, tuple[str, float]] = {}
 _lock = threading.Lock()
 
@@ -37,7 +32,7 @@ RETRY_MISSING_SECONDS = 300.0
 
 
 def host_data_dir(host: SshHost) -> str:
-    """The folder the far machine's copy of this app keeps its data in, or ''."""
+    """The data folder of the host's copy of this app, or ''."""
     with _lock:
         found = _data_dirs.get(host.id)
     if found is not None:
@@ -54,8 +49,7 @@ def host_data_dir(host: SshHost) -> str:
 def publish_server(host: SshHost, record: dict[str, Any]) -> bool:
     """Put *record* in the host's servers.json, replacing any entry with the same id.
 
-    False when the host has no copy of this app to tell, which is not a failure: plenty
-    of hosts are a bare machine with an SSH login and nothing else on them.
+    Returns False when the host has no copy of this app. That is normal and not a failure.
     """
     server_id = str(record.get("id", "") or "")
     if not server_id:
@@ -74,7 +68,7 @@ def publish_server(host: SshHost, record: dict[str, Any]) -> bool:
 
 
 def withdraw_server(host: SshHost, server_id: str) -> bool:
-    """Take a server out of the host's servers.json, for one deleted from here."""
+    """Remove a server that was deleted here from the host's servers.json."""
     if not server_id:
         return False
     folder = host_data_dir(host)
@@ -92,11 +86,10 @@ def withdraw_server(host: SshHost, server_id: str) -> bool:
 
 
 def _read(config: Any) -> dict[str, Any]:
-    """The host's list as it stands; raises when it exists but cannot be read.
+    """The host's current list. Raises when the file exists but cannot be read.
 
-    Read afresh every time rather than remembered: the far app rewrites this file
-    whenever anybody renames a server over there, and writing back a copy from minutes
-    ago would undo it.
+    Read again every time, because the app on the host also writes this file, for example
+    after a rename. Writing back an old copy would undo that.
     """
     try:
         text = config.read_text()
@@ -112,8 +105,8 @@ def _read(config: Any) -> dict[str, Any]:
 def _write(config: Any, data: dict[str, Any]) -> None:
     """Write the list beside the real file and move it into place.
 
-    The far app re-reads this file whenever it changes, and a write it caught halfway
-    would read as every server on the machine having been deleted at once.
+    The app on the host reads this file whenever it changes. A half-written one would look as
+    if every server on that machine was deleted.
     """
     text = json.dumps(data, indent=2)
     config.parent.mkdir(parents=True, exist_ok=True)

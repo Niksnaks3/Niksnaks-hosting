@@ -1,13 +1,11 @@
-"""Take over the servers a copy of this app on the far machine is already managing.
+"""Adopt the servers that a copy of this app on the host already manages.
 
-If Niksnaks-Hosting is installed over there, it has a servers.json listing everything it
-looks after. Reading that is enough to control those servers from here: the folders are
-already on the host, the unit or task is written on every start, and nothing has to be
-moved or converted.
+That copy has a servers.json with everything it manages, and reading it is enough to control
+those servers from here. The folders are already on the host and the unit or task is written
+on every start, so nothing has to be moved or converted.
 
-Nothing is written to the far machine by discovery. Importing writes only to this app's
-own servers.json -- the host's copy is left exactly as it was, still listing the same
-servers, still able to start them.
+Discovery writes nothing on the host. Importing only writes to this app's own servers.json,
+and the copy on the host keeps its list.
 """
 
 from __future__ import annotations
@@ -24,20 +22,18 @@ if TYPE_CHECKING:
 
 CONFIG_NAME = "servers.json"
 
-# Where a Niksnaks-Hosting install keeps its data, per platform, relative to the login
-# user's home. NIKSNAKS_HOSTING_DATA_DIR cannot be consulted: an environment variable set
-# for the desktop session is not visible to a non-interactive SSH session, so a host that
-# uses one has to be pointed at the folder by hand.
+# Where an install keeps its data, per platform, relative to the login user's home.
+# NIKSNAKS_HOSTING_DATA_DIR cannot be read, because a variable from the desktop session does
+# not exist in an SSH session. A host that uses it needs the folder filled in by hand.
 #
-# The Flatpak comes first because it is how this app is normally installed on Linux, and
-# it is the one case where the app's own home directory is not the login user's: Flatpak
-# redirects HOME into ~/.var/app/<id>, so the folder XDG puts the data in is nowhere near
-# where an SSH session looking at ~/.local/share would find it.
+# Flatpak comes first, because that is how this app is normally installed on Linux. Flatpak
+# sets HOME to ~/.var/app/<id>, so the data is not in the ~/.local/share that an SSH session
+# sees.
 DATA_DIR_CANDIDATES = {
     "posix": (
         f".var/app/{APP_ID}/data/niksnaks-hosting",
         ".local/share/niksnaks-hosting",
-        # A Mac reports itself as POSIX here, and keeps its data somewhere else again.
+        # A Mac counts as POSIX here, but keeps its data in another place.
         "Library/Application Support/Niksnaks-Hosting",
     ),
     "windows": ("AppData/Local/Niksnaks-Hosting",),
@@ -46,7 +42,7 @@ DATA_DIR_CANDIDATES = {
 
 @dataclass
 class RemoteServerCandidate:
-    """One server the far machine's copy of this app is managing."""
+    """One server that the host's copy of this app manages."""
 
     remote_id: str
     name: str
@@ -61,7 +57,7 @@ class RemoteServerCandidate:
     autostart: bool = False
     created_at: str = ""
 
-    # Worked out here rather than by the dialog, so the rules live in one place.
+    # Worked out here and not in the dialog, so the rules are in one place.
     folder_exists: bool = True
     already_imported: bool = False
     refused: str = ""
@@ -78,19 +74,18 @@ class RemoteServerCandidate:
 
 
 def remote_data_dirs(host: SshHost) -> list[str]:
-    """Where to look for the far app's data, most likely first."""
+    """Where to look for the host's data folder, most likely first."""
     platform = getattr(host.ops, "platform", "posix")
     home = host.home
     return [f"{home}/{tail}" for tail in DATA_DIR_CANDIDATES.get(platform, DATA_DIR_CANDIDATES["posix"])]
 
 
 def remote_data_dir(host: SshHost) -> str:
-    """The folder the far machine's copy of this app keeps its data in, or ''.
+    """The data folder of the host's copy of this app, or ''.
 
-    Two passes, because "installed" is a stronger claim than "there is a folder with the
-    right name". An install that has been run has a servers.json, even an empty one; a
-    bare directory is what a half-removed Flatpak leaves behind, and picking that one
-    would have new servers written where the app that is actually in use never looks.
+    There are two passes. An install that has been run has a servers.json, even an empty one.
+    Only without one does a folder with the right name count. A removed Flatpak can leave such
+    a folder behind, and new servers put there would never show up in the app that is in use.
     """
     folders = remote_data_dirs(host)
     for folder in folders:
@@ -111,18 +106,17 @@ def remote_data_dir(host: SshHost) -> str:
 def discover_remote_servers(
     manager: ServerManager, host: SshHost, data_dir: str = ""
 ) -> tuple[list[RemoteServerCandidate], str]:
-    """Read the far app's servers.json. Returns what was found and where it was found.
+    """Read the host's servers.json. Returns the servers and the folder they came from.
 
-    An empty list with a folder named back means the app is installed there but manages
-    nothing; an empty list with an empty folder means it was not found at all, and the
-    caller should offer to be pointed at it.
+    An empty list with a folder means the app is installed there but has no servers. An empty
+    list without a folder means it was not found, and the caller should let the user give the
+    folder.
     """
     candidates = [data_dir] if data_dir else remote_data_dirs(host)
 
-    # A machine can have more than one of these -- a Flatpak tried once and a native
-    # install kept, say -- and the one that matters is the one with servers in it. The
-    # first that could be read is remembered so "installed but managing nothing" is
-    # still told apart from "not installed at all".
+    # A host can have more than one install, such as an unused Flatpak next to a native one.
+    # The one with servers counts. The first readable one is remembered, so "installed without
+    # servers" still differs from "not installed".
     empty_folder = ""
     for folder in candidates:
         config = host.path(f"{folder}/{CONFIG_NAME}")
@@ -145,8 +139,8 @@ def discover_remote_servers(
             try:
                 candidates_out.append(_classify(manager, host, raw))
             except Exception:
-                # One malformed entry -- a non-numeric ram_mb, for instance -- must not
-                # take the rest of the far app's server list down with it.
+                # One damaged entry, such as a ram_mb that is not a number, must not hide the
+                # other servers.
                 remote_id = str(raw.get("id", "") or "")
                 bad = RemoteServerCandidate(
                     remote_id=remote_id,
@@ -185,9 +179,8 @@ def _classify(manager: ServerManager, host: SshHost, raw: dict[str, Any]) -> Rem
         candidate.refused = _("Its entry on {} is incomplete.").format(host.name)
         return candidate
 
-    # A record that already points somewhere else means the far app is itself reaching a
-    # third machine. Importing it would hand this app a path on a computer it holds no
-    # credentials for and cannot reach.
+    # A record that already has a host means that app manages a server on a third machine.
+    # This app has no login for that machine and cannot reach it.
     if str(raw.get("host_id", "") or ""):
         candidate.refused = _(
             "{} is managing this server on a third computer, which this app cannot reach."
@@ -215,11 +208,9 @@ def import_remote_servers(
 ) -> tuple[list[str], list[str]]:
     """Add the chosen servers to this app. Returns (imported ids, problems).
 
-    The id is kept as it is wherever it can be: the unit name and the folder on the host
-    are both built from it, so keeping it means this app and the far one agree about
-    which server is which. Only a genuine collision with a different local server forces
-    a new id, and then the original is written down as remote_id so everything sent to
-    the host still uses the name the host knows.
+    The id is kept where possible, because the unit name and the folder on the host are built
+    from it. When a local server already has that id, this one gets a new id. The original is
+    then saved as remote_id and used for everything sent to the host.
     """
     from niksnaks_hosting.shared.backend.server_manager import ServerInfo
 
@@ -238,7 +229,7 @@ def import_remote_servers(
         record["host_id"] = host.id
         record["remote_id"] = candidate.remote_id if taken else ""
         record["path"] = candidate.path
-        # Autostart on the host is the far app's business until this one is asked for it.
+        # The app on the host decides about autostart, until the user turns it on here.
         record["autostart"] = False
 
         try:

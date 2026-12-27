@@ -1,10 +1,9 @@
-"""Reading something that may live on another computer, without stopping the window.
+"""Read something that may be on another computer without blocking the window.
 
-A server on this machine is read straight through: it is a disk read, and sending it
-round a thread would only make pages flicker on their way to the same answer. A server on
-another machine is read on a thread, because the answer can be a whole connect timeout
-away -- a computer that is switched off does not say so quickly -- and the main loop is
-what draws the window and runs every other server's status.
+A server on this computer is read directly. It is a disk read, and a thread would only make
+the page flicker. A server on a host is read on a thread, because a computer that is switched
+off only fails after the whole connect timeout, and the main loop has to keep running
+meanwhile.
 """
 
 from __future__ import annotations
@@ -26,14 +25,13 @@ def read_then_show(
     fallback: Any,
     still_wanted: Callable[[], bool] | None = None,
 ) -> None:
-    """Run *read* where it belongs, then hand its answer to *show* on the main thread.
+    """Run *read*, then pass its answer to *show* on the main thread.
 
-    *show* only ever runs on the main thread, so it is free to build widgets. A machine
-    that cannot be reached produces *fallback* rather than an exception: the page it was
-    for is still on screen, and taking the rest of the tab down with it helps nobody.
+    *show* always runs on the main thread, so it can build widgets. If the host cannot be
+    reached, *show* gets *fallback*, so the rest of the tab keeps working.
 
-    *still_wanted* drops an answer that arrived after the user moved on, which for a
-    slow host is the difference between a page and somebody else's page.
+    *still_wanted* drops an answer that arrives after the user moved on. Without it, a slow
+    host could fill the page of a different server.
     """
     if not remote:
         try:

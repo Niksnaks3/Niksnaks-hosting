@@ -63,15 +63,15 @@ from niksnaks_hosting.shared.utils.storage import (
     scratch_dir,
 )
 
-# Where servers go on a remote host: under the login user's home, so no privileges
-# beyond the account itself are ever needed.
+# Where servers go on a host. This is in the login user's home, so no extra privileges are
+# needed.
 REMOTE_SERVERS_DIR = "niksnaks-hosting/servers"
 
 UPDATE_WORK_PREFIX = ".niksnaks-hosting-update-"
 LOADER_SCRIPT_FILES = ("run.bat", "run.sh", "user_jvm_args.txt")
 
-# What stop_all allows a server when there is no longer a main loop to wait on. The
-# unhurried path is shutdown_all_gracefully, which uses the process default instead.
+# How long stop_all waits per server when the main loop is already gone.
+# shutdown_all_gracefully uses the longer default of the process.
 EMERGENCY_STOP_SECONDS = 10.0
 
 class RuntimeSwapError(Exception):
@@ -83,11 +83,11 @@ class RuntimeSwapError(Exception):
 
 
 def _swap_in_runtime(root: Path, staged: Path, stash: Path, installer: bool) -> None:
-    """Move the old loader runtime from *root* into *stash* and the one in *staged* into *root*."""
+    """Move the old loader runtime from *root* into *stash*, and the one in *staged* into *root*."""
     from niksnaks_hosting.shared.backend.loader_launch import FABRIC_LAUNCH_JAR, LOADER_JAR_GLOBS
 
-    # Only what makes up a runtime. Anything else an installer writes stays behind, so
-    # it can never replace the mods, config or worlds that are already there.
+    # Only the files of a runtime. Anything else an installer writes stays in the staging
+    # folder, so it cannot replace existing mods, config or worlds.
     incoming = [
         item
         for item in staged.iterdir()
@@ -120,8 +120,8 @@ def _swap_in_runtime(root: Path, staged: Path, stash: Path, installer: bool) -> 
 def _merge_into(root: Path, staged: Path, stash: Path, keep: frozenset[str] = frozenset()) -> None:
     """Move what *staged* holds into *root* file by file, and the files it replaces into *stash*.
 
-    Folders are merged rather than replaced, so whatever else is in them, such as a pack the
-    user added, stays. A top-level name in *keep* that *root* already has is left alone.
+    Folders are merged, so other content in them stays, such as a pack the user added. A
+    top-level name in *keep* that *root* already has is left alone.
     """
     done: list[tuple[Path, Path]] = []
 
@@ -189,17 +189,16 @@ class ServerInfo:
         self.created_at: str = data.get("created_at", datetime.now().isoformat())
         self.path: str = data.get("path", "")
         self.autostart: bool = data.get("autostart", False)
-        # Empty means this computer, which is what every server made before SSH
-        # support existed was, so old entries need no migrating.
+        # Empty means this computer. Servers made before SSH support have no value, so they
+        # need no migration.
         self.host_id: str = str(data.get("host_id", "") or "")
-        # Set only for a server adopted from a copy of this app already installed on the
-        # host, where that id was already taken locally. The unit name and the folder on
-        # the host are built from this, so the two apps agree about which server is which.
+        # Only set for a server adopted from the copy of this app on the host, when its id was
+        # already in use here. The unit name and the folder on the host are built from it, so
+        # both apps mean the same server.
         self.remote_id: str = str(data.get("remote_id", "") or "")
-        # True for a server this app made on a host, which means the copy of this app
-        # over there is told about it and kept up to date. False for one that came the
-        # other way: that record is the far app's, and writing over it would undo
-        # settings it owns.
+        # True for a server this app made on a host. The copy of this app over there gets its
+        # record and every change to it. False for an adopted server, whose record belongs to
+        # that other copy. Writing over it would undo its settings.
         self.mirrored: bool = bool(data.get("mirrored", False))
         self.daily_restart: bool = bool(data.get("daily_restart", False))
         backup = str(data.get("daily_backup", "off") or "off")
@@ -212,7 +211,7 @@ class ServerInfo:
 
     @property
     def unit_id(self) -> str:
-        """The id the host knows this server by, which is not always the local one."""
+        """The id the host uses for this server, which can differ from the local one."""
         return self.remote_id or self.id
 
     @property
@@ -224,11 +223,10 @@ class ServerInfo:
 
     @property
     def server_dir(self) -> Path:
-        """The server's folder, on whichever machine that is.
+        """The server's folder, on whichever machine it is.
 
-        For a remote server this is a RemotePath, which answers the same questions a
-        Path does but over SFTP. That is what lets the code above this line stay the
-        same for both kinds of server.
+        For a remote server this is a RemotePath, which has the same methods as a Path but
+        works over SFTP. Callers can use the same code for both.
         """
         if self.is_remote:
             return self.host.path(self.path or f"{self.host.home}/{REMOTE_SERVERS_DIR}/{self.id}")
@@ -260,7 +258,7 @@ class ServerInfo:
         }
 
 def _config_stamp() -> tuple[int, int]:
-    """Enough of servers.json to tell whether anything has written to it."""
+    """Values that change whenever anything writes to servers.json."""
     try:
         stat = CONFIG_FILE.stat()
         return (stat.st_mtime_ns, stat.st_size)
@@ -269,7 +267,7 @@ def _config_stamp() -> tuple[int, int]:
 
 
 def _disk_servers() -> list[dict]:
-    """The entries in servers.json right now, whoever put them there."""
+    """The entries in servers.json right now, whoever wrote them."""
     try:
         with open(CONFIG_FILE) as f:
             data = json.load(f)
@@ -280,12 +278,10 @@ def _disk_servers() -> list[dict]:
 
 
 def _adopt_fields(existing: ServerInfo, fresh: ServerInfo) -> None:
-    """Take on what another copy of this app changed, in place.
+    """Copy the changes another copy of this app made into this object.
 
-    The object itself is kept rather than replaced: a server's process, its config and
-    its row all hold a reference to it, and swapping it out would leave them pointed at
-    a record nothing else updates. The id is never copied -- it is what makes these two
-    the same server.
+    The object is kept, because the server's process, config and row all refer to it. The id
+    is never copied, because it is what makes the two records the same server.
     """
     for field in fresh.to_dict():
         if field != "id":
@@ -293,15 +289,15 @@ def _adopt_fields(existing: ServerInfo, fresh: ServerInfo) -> None:
 
 
 def _host_record(info: ServerInfo) -> dict:
-    """The entry the machine a server lives on should keep for it in its own list."""
+    """The entry that the server's own machine should keep in its list."""
     record = info.to_dict()
-    # Over there it is a server on this computer, run by the app that is reading this.
+    # On that machine it is a local server.
     record["id"] = info.unit_id
     record["host_id"] = ""
     record["remote_id"] = ""
     record.pop("mirrored", None)
-    # Starting at boot is the unit's job, and it is already enabled for it. Asking the
-    # far app to do it as well would have two things starting one world at once.
+    # The unit already starts it at boot. If the other app did so too, the same world would be
+    # started twice.
     record["autostart"] = False
     record["daily_restart"] = False
     record["daily_backup"] = "off"
@@ -310,7 +306,7 @@ def _host_record(info: ServerInfo) -> dict:
 
 @dataclass
 class StartRefusal:
-    """Why start_server did not start a server. *kind* is one of missing/busy/mods/port/closing."""
+    """Why start_server did not start a server. *kind* is missing, busy, mods, port or closing."""
 
     kind: str
     message: str
@@ -328,28 +324,27 @@ class ServerManager(EventEmitter):
         self._mods_operation_lock = threading.Lock()
         self._stats: dict[str, ServerStats] = {}
         self._remote_java: dict[str, object] = {}
-        # A server's picture lives in its folder, which for a remote one is an SFTP read
-        # per look. The sidebar looks every time a row is rebuilt, so the answer is kept.
+        # A server's picture is in its folder, so for a remote server every look is an SFTP
+        # read. The sidebar looks each time a row is rebuilt, so the picture is cached.
         self._icon_cache: dict[str, bytes] = {}
-        # Held for the length of one sweep over the remote servers, so a slow host
-        # cannot leave rounds of it running on top of each other.
+        # Held during one sweep over the servers, so sweeps cannot overlap when a host is
+        # slow.
         self._remote_refresh = threading.Semaphore(1)
-        # What the servers.json on disk held when this app last read or wrote it, and
-        # which ids it has deliberately deleted. Both are needed to tell a server
-        # another copy of this app has just added from one this app has just removed:
-        # on disk they look identical, and the two want opposite treatment.
+        # What servers.json held when this app last read or wrote it, and which ids this app
+        # deleted. On disk, a server that another copy just added looks the same as one this
+        # app just removed. These two tell them apart.
         self._config_stamp: tuple[int, int] = (0, 0)
         self._disk_ids: set[str] = set()
         self._forgotten: set[str] = set()
-        # The record each host has been given for the servers made on it, so a change
-        # that did not touch anything the host cares about costs no round trips.
+        # The last record sent to each host for the servers made there, so an unchanged record
+        # is not sent again.
         self._mirrored: dict[str, str] = {}
         self._mirror_queue: set[str] = set()
         self._mirror_lock = threading.Lock()
         self._mirror_busy = False
-        # get_process is called from the main thread and from the sweep above, and two
-        # callers building the same server's process would leave one of them orphaned
-        # with a console reader running against a process nothing points at any more.
+        # get_process is called from the main thread and from the sweep. Without a lock, two
+        # callers could each build a process for the same server, and one of them would keep a
+        # console reader running unused.
         self._process_lock = threading.RLock()
         self._save_lock = threading.RLock()
         self._start_lock = threading.Lock()
@@ -375,20 +370,18 @@ class ServerManager(EventEmitter):
         self._config_stamp = _config_stamp()
 
     def _save(self):
-        """Write the list out, keeping whatever else is in the file.
+        """Write the list, and keep entries in the file that this app does not know.
 
-        This machine's server list stopped being this app's alone the moment a copy on
-        another computer could make a server here: that copy adds an entry to this very
-        file, and this app may not have read it yet. Rewriting from memory alone would
-        delete it, so an entry with an id this app has never had is carried through
-        untouched and picked up properly by the next sweep.
+        A copy of this app on another computer can add an entry to this file when it makes a
+        server here, and this app may not have read it yet. An unknown id is therefore written
+        back unchanged, and the next sweep reads it.
         """
-        # Saves come from the window, the web panel's request threads and the scheduler,
-        # and two at once used to tear the file: one moved the shared staging file into
-        # place while the other was still writing it. One save at a time from here.
+        # The window, the web panel's threads and the scheduler all save. Two saves at once
+        # used to damage the file, because one moved the shared staging file into place while
+        # the other was still writing it.
         with self._save_lock:
-            # One snapshot for the whole write: a sweep on another thread can take a server
-            # in or out while this runs, and half a list is worse than either version of it.
+            # One copy of the list for the whole write, because a sweep on another thread can
+            # add or remove a server meanwhile.
             listed = list(self._servers.values())
             records = [info.to_dict() for info in listed]
             known = {info.id for info in listed} | self._forgotten
@@ -401,15 +394,14 @@ class ServerManager(EventEmitter):
 
             try:
                 CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-                # Written beside the real file and moved into place: another copy of this
-                # app reads it whenever it changes, and a write caught halfway through
-                # would read as every server on this machine having been deleted at once.
+                # Written beside the real file and moved into place. Another copy of this app
+                # reads the file whenever it changes, and a half-written one would look as if
+                # every server was deleted.
                 replace_file(CONFIG_FILE, json.dumps({"servers": records}, indent=2))
                 self._disk_ids = {str(r.get("id", "") or "") for r in records}
-                # Normally this app has just written what it already knows, and re-reading
-                # its own file would be work for nothing. Not when something came through
-                # that it has not read yet: leaving the mark unset is what sends the next
-                # sweep back to the file to pick that server up properly.
+                # Normally the file now holds only what this app knows, so it does not have to
+                # be read again. If it also holds an entry this app has not read, the mark
+                # stays unset and the next sweep reads the file.
                 self._config_stamp = (0, 0) if carried else _config_stamp()
             except Exception as e:
                 print(f"Failed to save servers: {e}")
@@ -417,12 +409,11 @@ class ServerManager(EventEmitter):
         self._mirror_to_hosts()
 
     def absorb_external_changes(self) -> bool:
-        """Take in whatever another copy of this app has written to the server list.
+        """Read what another copy of this app has written to the server list.
 
-        A copy on another computer adds an entry here when it makes a server on this
-        machine, and takes it out again when the server is deleted. Reading the file
-        back whenever it has changed underneath us is what makes a server made from over
-        there appear in this window without anybody restarting anything.
+        A copy on another computer adds an entry here when it makes a server on this machine,
+        and removes it when the server is deleted. Reading the file after every change makes
+        those servers appear here without a restart.
         """
         stamp = _config_stamp()
         if stamp == self._config_stamp:
@@ -436,7 +427,7 @@ class ServerManager(EventEmitter):
             if not isinstance(entries, list):
                 return False
         except Exception:
-            # An unreadable file says nothing about what exists. Treating it as an
+            # An unreadable file does not mean that there are no servers. Treating it as an
             # empty list would empty the window.
             return False
 
@@ -455,9 +446,8 @@ class ServerManager(EventEmitter):
                 continue
             existing = self._servers.get(server_id)
             if existing is None:
-                # Its own signal: a server that turned up because another copy of this
-                # app made one here is not one somebody at this keyboard just asked
-                # for, and the two want different treatment on screen.
+                # A separate signal, because nobody at this computer asked for this server and
+                # the window should not select it.
                 self._servers[server_id] = fresh
                 self.emit_on_main_thread("server-appeared", server_id)
                 changed = True
@@ -467,9 +457,8 @@ class ServerManager(EventEmitter):
                 self.emit_on_main_thread("server-changed", server_id)
                 changed = True
 
-        # Only entries that were in the file last time count as removed. One this app
-        # has just added is missing for the opposite reason -- it has not been written
-        # yet -- and dropping it would undo the thing that is in the middle of happening.
+        # Only entries that were in the file last time count as removed. A server this app has
+        # just added is not in the file yet, and must stay.
         for server_id in sorted(self._disk_ids - seen):
             if server_id not in self._servers:
                 continue
@@ -484,11 +473,11 @@ class ServerManager(EventEmitter):
 
     # ------------------------------------------------------------ the other end
     def _mirror_to_hosts(self) -> None:
-        """Tell each host's own copy of this app about the servers made on it from here.
+        """Send each host's copy of this app the records of the servers made on it from here.
 
-        Off the thread that asked, always: this is an SSH round trip per host, and it
-        happens on the back of ordinary things like renaming a server. A host that is
-        asleep simply misses this round and is told on the next one.
+        Always on a thread, because it is an SSH round trip per host and it runs after
+        ordinary actions such as a rename. An unreachable host gets the records in the next
+        round.
         """
         ids = [info.id for info in list(self._servers.values()) if info.host_id and info.mirrored]
         if not ids:
@@ -521,17 +510,17 @@ class ServerManager(EventEmitter):
                 if publish_server(info.host, record):
                     self._mirrored[server_id] = written
             except Exception:
-                # Nothing here is worth interrupting the app for. The record is sent
-                # again the next time anything changes or the next state sweep runs.
+                # A failure here is not reported. The record is sent again on the next change
+                # or the next state sweep.
                 continue
 
     def _withdraw_from_host(self, info: ServerInfo) -> None:
-        """Take a deleted server out of the list its own machine keeps."""
+        """Remove a deleted server from the list its own machine keeps."""
         try:
             host, unit_id = info.host, info.unit_id
         except Exception:
-            # The machine itself has been removed from this app, which takes its
-            # servers with it. There is nothing left to tell.
+            # The host was removed from this app, together with its servers. There is nothing
+            # to send.
             return
 
         def worker() -> None:
@@ -571,11 +560,9 @@ class ServerManager(EventEmitter):
             from niksnaks_hosting.shared.remote.remote_adopt import remote_data_dir
 
             host = get_hosts_manager().require(host_id)
-            # Inside the far app's own data folder when there is one, so the copy of
-            # this app over there can reach the server it is about to be told it has.
-            # That matters most where it is least obvious: a Flatpak install can only
-            # see its own data folder, and a server put in the login user's home would
-            # appear in its list as a folder it is not allowed to open.
+            # Inside the data folder of the app on the host, when there is one, so that app
+            # can open the server. A Flatpak install can only see its own data folder, and
+            # could not open one in the login user's home.
             try:
                 data_dir = remote_data_dir(host)
             except Exception:
@@ -597,8 +584,8 @@ class ServerManager(EventEmitter):
                 "java_version": java_ver,
                 "path": server_path,
                 "host_id": host_id,
-                # Made by this app on that machine, so the copy of this app over there
-                # is told about it and kept up to date.
+                # Made by this app on that machine, so the copy of this app there gets its
+                # record.
                 "mirrored": bool(host_id),
             }
         )
@@ -612,11 +599,10 @@ class ServerManager(EventEmitter):
         return info
 
     def attach_server(self, info: ServerInfo) -> ServerInfo:
-        """Take an existing server folder into this app's list without touching it.
+        """Add an existing server folder to this app's list without changing the folder.
 
-        add_server() makes a new server: it mints an id and creates the directory. This
-        is the other case -- the folder is already there, on a host, with a world in it,
-        put there by another copy of this app. Creating anything here would be wrong.
+        add_server() makes a new server, with a new id and a new folder. Here the folder
+        already exists on a host with a world in it, made by another copy of this app.
         """
         if not info.id:
             raise ValueError("a server record needs an id")
@@ -636,11 +622,10 @@ class ServerManager(EventEmitter):
             self.emit_on_main_thread("server-changed", server_id)
 
     def set_server_icon(self, server_id: str, source_image: str) -> tuple[bool, str]:
-        """Give a server its picture, in its own folder, on whichever machine that is.
+        """Set a server's picture in its own folder, on whichever machine it is.
 
-        The picture belongs with the server rather than in this app's own storage: that
-        is what makes it show up in every copy of this app that can see the folder, and
-        it is the same place Minecraft looks for the one it puts in the multiplayer list.
+        In the server's folder every copy of this app can see it, and Minecraft reads the
+        picture for its multiplayer list from the same place.
         """
         info = self._servers.get(server_id)
         if not info:
@@ -655,8 +640,8 @@ class ServerManager(EventEmitter):
         except Exception as e:
             return False, _("Could not save the picture: {}").format(e)
 
-        # Minecraft's own copy is worth having but not worth failing over: a host that
-        # took the first write will take this one, and a pack may overwrite it anyway.
+        # A failure here is ignored. The host took the first write and will normally take this
+        # one, and a pack may overwrite this file anyway.
         try:
             write_minecraft_server_icon(source_image, info.server_dir)
         except Exception:
@@ -669,13 +654,12 @@ class ServerManager(EventEmitter):
         return True, ""
 
     def icon_bytes(self, info: ServerInfo) -> bytes:
-        """A server's picture as bytes, read from its own folder wherever that is.
+        """A server's picture as bytes, read from its own folder.
 
-        The path written in servers.json is a path on the machine the server lives on,
-        which for a server on another computer names a file this one has not got --
-        reading the folder instead is the same code for both. Remembered once per
-        server, because the sidebar asks again every time a player joins or leaves and
-        the answer only changes when this app is the thing that changes it.
+        The path in servers.json is a path on the server's own machine, so for a remote server
+        it does not exist here. Reading through the folder object works for both. The result
+        is cached per server, because the sidebar asks again whenever a player joins or
+        leaves.
         """
         cached = self._icon_cache.get(info.id)
         if cached is not None:
@@ -685,13 +669,12 @@ class ServerManager(EventEmitter):
             picture = info.server_dir / USER_ICON_FILE
             data = picture.read_bytes() if picture.is_file() else b""
         except Exception:
-            # The machine could not be asked, which is not the same as there being no
-            # picture. Remembering "none" here would leave the row blank for the rest
-            # of the run even once the computer came back.
+            # The host could not be asked, which does not mean there is no picture. Caching
+            # "none" would leave the row without one until the app restarts.
             return b""
 
         if not data and info.icon_path and not info.is_remote:
-            # An older release could put the picture outside the server folder.
+            # An older release could store the picture outside the server folder.
             try:
                 stored = Path(info.icon_path)
                 if stored.is_file():
@@ -714,9 +697,9 @@ class ServerManager(EventEmitter):
         self._save()
 
         if info.is_remote:
-            # For a server on another machine, autostart has to mean something stronger
-            # than "when this app opens": the host may boot without anyone opening
-            # anything. Its own service manager is asked to bring the server up.
+            # On another machine, autostart cannot mean "when this app opens", because the
+            # host can boot without anyone opening the app. The host's service manager starts
+            # the server.
             def apply_remote() -> None:
                 try:
                     host = info.host
@@ -724,8 +707,8 @@ class ServerManager(EventEmitter):
                         autostart, description=info.name
                     )
                 except Exception:
-                    # The switch is still saved; a host that was unreachable picks the
-                    # setting up the next time its unit is written, which is at start.
+                    # The setting is saved anyway. An unreachable host gets it the next time
+                    # its unit is written, which is at start.
                     pass
 
             threading.Thread(target=apply_remote, daemon=True).start()
@@ -795,7 +778,7 @@ class ServerManager(EventEmitter):
                 return ok, message or _("Restarted")
             return True, ""
 
-        # A web panel job can have claimed the server since the check above.
+        # A web panel job may have claimed the server since the check above.
         if not self.try_begin_mod_operation(server_id):
             return False, _("Mods are being installed or updated.")
         try:
@@ -828,12 +811,9 @@ class ServerManager(EventEmitter):
             return False, _("Use the Bedrock updater for Bedrock Edition servers")
 
         if info.is_remote:
-            # Everything below runs on this computer: it downloads the installer here,
-            # runs it with this machine's Java, and writes the result to this disk. Worse,
-            # it moves the old loader out of the server folder -- which for a remote server
-            # is the host's folder, while the new one is installed here. Refusing
-            # up front is the only safe answer until this is routed through the host the
-            # way the create-server wizard already routes a first install.
+            # Refuse a server on another computer. Everything below downloads, runs and writes
+            # on this computer, but would move the old loader out of the folder on the host.
+            # The create-server wizard can install on a host, this function cannot yet.
             return False, _(
                 "Changing the Minecraft version of a server on {} is not supported yet. "
                 "Its mods and worlds would have to be rebuilt on that computer, and this "
@@ -920,10 +900,10 @@ class ServerManager(EventEmitter):
     def _install_runtime(
         self, root: Path, mc_version: str, target_loader: str, loader_version: str, java_req: int, progress
     ) -> tuple[bool, str, str]:
-        """Install the new runtime in a folder of its own and only then swap it in.
+        """Install the new runtime in a separate folder, then swap it in.
 
-        Returns (ok, error, loader version). The server is left as it was unless the
-        swap itself fails and cannot be undone, which raises RuntimeSwapError.
+        Returns (ok, error, loader version). The server stays as it was, unless the swap fails
+        and cannot be undone. That raises RuntimeSwapError.
         """
         if not self.java_manager.is_java_available(java_req):
             ok, msg = self.java_manager.download_jre_sync(
@@ -971,7 +951,7 @@ class ServerManager(EventEmitter):
 
         work = root / f"{UPDATE_WORK_PREFIX}{uuid.uuid4().hex}"
         staged = work / "new"
-        # Journaled so that quitting halfway still gets this folder deleted, at the next launch.
+        # Journaled, so this folder is deleted at the next launch when the app quits halfway.
         register_pending_deletion(work)
         keep_work = False
         try:
@@ -1015,7 +995,7 @@ class ServerManager(EventEmitter):
             if ok:
                 _swap_in_runtime(root, staged, work / "old", installer)
         except RuntimeSwapError as e:
-            # What could not be moved back is in work/old, so that folder stays.
+            # Files that could not be moved back are in work/old, so that folder stays.
             keep_work = not e.undone
             if keep_work:
                 raise
@@ -1036,15 +1016,14 @@ class ServerManager(EventEmitter):
         progress_callback=None,
         keep_existing_config: bool = False,
     ) -> tuple[bool, str]:
-        """Install the Bedrock server files; raises RuntimeSwapError if a failed swap could not be undone."""
+        """Install the Bedrock server files. Raises RuntimeSwapError if a failed swap could not be undone."""
         info = self._servers.get(server_id)
         if not info:
             return False, _("Server not found")
 
         if info.is_remote:
-            # BedrockManager downloads and unpacks on this computer, which is the wrong
-            # disk entirely. The host fetches its own zip, for its own platform, and
-            # unpacks it itself -- the same path the create-server wizard uses.
+            # BedrockManager downloads and unpacks on this computer. A host downloads and
+            # unpacks its own zip, the same way as in the create-server wizard.
             from niksnaks_hosting.shared.remote.remote_install import BedrockSwapError, install_remote_bedrock
 
             try:
@@ -1081,10 +1060,10 @@ class ServerManager(EventEmitter):
     def _install_bedrock_files(
         self, root: Path, option: BedrockVersionOption, progress_callback, keep_existing_config: bool
     ) -> tuple[bool, str]:
-        """Unpack the package in a folder of its own and only then move its files in.
+        """Unpack the package in a separate folder, then move its files in.
 
-        The server is left as it was unless the move fails and cannot be undone, which
-        raises RuntimeSwapError.
+        The server stays as it was, unless the move fails and cannot be undone. That raises
+        RuntimeSwapError.
         """
 
         def progress(frac: float, msg: str) -> None:
@@ -1097,8 +1076,8 @@ class ServerManager(EventEmitter):
 
         root.mkdir(parents=True, exist_ok=True)
         work = root / f"{UPDATE_WORK_PREFIX}{uuid.uuid4().hex}"
-        # The package's paths run to 124 characters; inside the work folder they pass
-        # Windows' 260-character limit.
+        # Paths in the package are up to 124 characters long. Inside the work folder they pass
+        # Windows' limit of 260.
         staged = extended_path(work) / "new"
         register_pending_deletion(work)
         keep_work = False
@@ -1110,7 +1089,7 @@ class ServerManager(EventEmitter):
                 _merge_into(extended_path(root), staged, extended_path(work) / "old", keep)
                 msg = _("Bedrock server {} installed").format(option.version)
         except RuntimeSwapError as e:
-            # What could not be moved back is in work/old, so that folder stays.
+            # Files that could not be moved back are in work/old, so that folder stays.
             keep_work = not e.undone
             if keep_work:
                 raise
@@ -1148,10 +1127,9 @@ class ServerManager(EventEmitter):
             if progress_callback:
                 progress_callback(frac, msg)
 
-        # Backups are written to this computer's disk from this computer's disk, so
-        # there is no backup to take for a server on another machine. Said in the result
-        # rather than skipped quietly, and rather than refusing the update: the package
-        # leaves worlds/ alone and the settings files are put back after it.
+        # Backups only work for servers on this computer. The update of a server on another
+        # machine still goes ahead, and its result says that there was no backup. The package
+        # does not touch worlds/, and the settings files are kept.
         unbacked = ""
         backup_msg = ""
         if info.is_remote:
@@ -1165,8 +1143,8 @@ class ServerManager(EventEmitter):
             if not backup_ok:
                 return False, _("Could not create full backup before updating: {}").format(backup_msg)
 
-        # Worlds live under worlds/ and are untouched by the package; server.properties,
-        # allowlist.json and permissions.json are kept so settings survive the update.
+        # The package does not touch worlds/. server.properties, allowlist.json and
+        # permissions.json are kept, so the settings stay.
         try:
             ok, msg = self.install_bedrock_server(
                 server_id,
@@ -1188,11 +1166,10 @@ class ServerManager(EventEmitter):
         return True, _("Updated to Bedrock {}.").format(option.version) + unbacked
 
     def bedrock_versions(self, info: ServerInfo) -> list[BedrockVersionOption]:
-        """The Bedrock builds available for the machine this server lives on.
+        """The Bedrock builds for the machine this server is on.
 
-        Not this computer's: the version numbers match across platforms but the
-        downloads do not, and handing a Windows host a Linux tarball's URL installs
-        nothing it can run.
+        Version numbers match across platforms, but the downloads do not. A Windows host
+        cannot run the Linux build.
         """
         platform = ""
         if info.is_remote:
@@ -1203,10 +1180,10 @@ class ServerManager(EventEmitter):
         return self.bedrock_manager.fetch_versions(platform)
 
     def bedrock_binary_name(self, info: ServerInfo) -> str:
-        """What the machine this server lives on calls the Bedrock executable.
+        """The name of the Bedrock executable on the machine this server is on.
 
-        Not this computer's answer: a Linux desktop looking after a Windows host is
-        asking about a bedrock_server.exe, and the other way round.
+        A Windows host managed from a Linux desktop has a bedrock_server.exe, and the other
+        way round.
         """
         if not info.is_remote:
             return BEDROCK_SERVER_BINARY
@@ -1216,16 +1193,15 @@ class ServerManager(EventEmitter):
             return BEDROCK_SERVER_BINARY
 
     def bedrock_runtime_missing(self, server_id: str) -> bool:
-        """Whether a Bedrock server has no executable the machine it lives on can run."""
+        """Whether a Bedrock server has no executable that its machine can run."""
         info = self._servers.get(server_id)
         if not info or not is_bedrock(info.edition):
             return False
         try:
             return not self.bedrock_manager.is_installed(info.server_dir, self.bedrock_binary_name(info))
         except Exception:
-            # The machine could not be asked, which is not the same as the answer being
-            # no. Reporting the files as missing would offer to reinstall a server that
-            # is sitting there intact on a computer that happens to be switched off.
+            # The host could not be asked, which does not mean the files are missing. Saying
+            # so would offer to reinstall a server that is fine.
             return False
 
     def repair_bedrock_runtime(
@@ -1236,7 +1212,7 @@ class ServerManager(EventEmitter):
     ) -> tuple[bool, str]:
         """Install the Bedrock executable for this computer, keeping worlds and settings.
 
-        No backup is taken first: there is no working runtime here to preserve.
+        No backup is made first, because there is no working runtime to save.
         """
         info = self._servers.get(server_id)
         if not info:
@@ -1326,8 +1302,8 @@ class ServerManager(EventEmitter):
             del self._processes[server_id]
 
         if info.is_remote:
-            # The unit or task outlives the folder, so it has to be withdrawn explicitly
-            # or the host is left with a service pointing at nothing.
+            # The unit or task is separate from the folder. Remove it too, or the host keeps a
+            # service that points at nothing.
             try:
                 host = info.host
                 host.ops.service(host, info.unit_id, str(info.server_dir)).remove_unit()
@@ -1336,14 +1312,14 @@ class ServerManager(EventEmitter):
             if delete_files:
                 self.delete_server_files(info)
         elif delete_files and info.server_dir.exists():
-            # Journaled first: if a locked file wins this round, or the app dies
-            # mid-delete, the next launch finishes the job.
+            # Journaled first. If a file is locked or the app stops during the delete, the
+            # next launch finishes it.
             register_pending_deletion(info.server_dir)
             delete_registered(info.server_dir)
 
         del self._servers[server_id]
-        # Remembered so the entry still on disk, or one written by another copy of this
-        # app a moment ago, is not read back in as a server that has come back.
+        # Remember the id. The entry may still be on disk, or another copy of this app may
+        # have just written it, and it must not be read back in as a new server.
         self._forgotten.add(server_id)
         self._mirrored.pop(server_id, None)
         if info.is_remote and info.mirrored:
@@ -1352,9 +1328,9 @@ class ServerManager(EventEmitter):
         self.emit_on_main_thread("server-removed", server_id)
 
     def delete_server_files(self, info: ServerInfo) -> bool:
-        """Delete a server's folder on whichever machine it is, and say whether it is gone.
+        """Delete a server's folder on whichever machine it is, and return whether it is gone.
 
-        Blocking; call it from a worker thread.
+        Blocks, so call it from a worker thread.
         """
         if not info.is_remote:
             return delete_registered(info.server_dir)
@@ -1365,26 +1341,23 @@ class ServerManager(EventEmitter):
             return False
 
     def servers_on_host(self, host_id: str) -> list[ServerInfo]:
-        """Every server this app lists that lives on one particular machine."""
+        """Every server in this app's list that is on one machine."""
         wanted = str(host_id or "")
         return [info for info in self.servers if info.host_id == wanted]
 
     def forget_server(self, server_id: str) -> bool:
-        """Drop this app's record of a server and leave the server itself alone.
+        """Remove this app's record of a server and leave the server alone.
 
-        The other end of delete_server. Nothing is stopped, no folder is removed, the
-        unit or task keeping the server alive on its own machine stays exactly as it
-        is, and the list that machine's copy of this app keeps is not touched -- so a
-        mirrored server is still a server over there, not an orphaned folder. All that
-        happens is that this install stops knowing about it.
+        Unlike delete_server, this stops nothing and deletes no folder. The unit or task on
+        the host stays, and so does the record in the host's own copy of this app.
         """
         info = self._servers.get(server_id)
         if not info:
             return False
 
         if self.playit_manager.is_running_for(server_id):
-            # The tunnel is a process on this computer, and once the server is gone from
-            # here there is nothing left to own it or to switch it off later.
+            # The tunnel is a process on this computer. Once the server is gone from the list,
+            # nothing could turn it off later.
             self.playit_manager.stop_server(server_id)
 
         process = self._processes.pop(server_id, None)
@@ -1392,9 +1365,9 @@ class ServerManager(EventEmitter):
             process.detach()
 
         del self._servers[server_id]
-        # Remembered for the same reason delete_server remembers: the entry may still be
-        # on disk, or be written back by another copy of this app a moment from now, and
-        # it must not be read in again as a server that has just appeared.
+        # Remember the id, as delete_server does. The entry may still be on disk, or another
+        # copy of this app may write it back, and it must not be read in again as a new
+        # server.
         self._forgotten.add(server_id)
         self._mirrored.pop(server_id, None)
         self._icon_cache.pop(server_id, None)
@@ -1418,11 +1391,9 @@ class ServerManager(EventEmitter):
             if info.is_remote:
                 from niksnaks_hosting.shared.remote.remote_process import RemoteServerProcess
 
-                # Nothing here may talk to the far machine. This runs on the main thread
-                # -- the window asks for a process while it is still building its first
-                # server row -- so a host that is asleep would freeze the app for the
-                # whole connect timeout before its window ever appeared. Everything that
-                # needs an answer from the host happens on the thread started below.
+                # Nothing here may contact the host. This runs on the main thread while the
+                # window builds its first row, so an unreachable host would delay the window
+                # by the whole connect timeout. The thread started below asks the host.
                 process = RemoteServerProcess(
                     host=info.host,
                     server_id=info.unit_id,
@@ -1461,20 +1432,20 @@ class ServerManager(EventEmitter):
                     edition=info.edition,
                 )
                 self._processes[server_id] = process
-                # This folder may already have a server running in it that this app did
-                # not start -- another copy of it here, or a unit a copy on another
-                # computer wrote onto this machine. Scanning the process table is not
-                # main-thread work, and the row can catch up when the answer lands.
+                # A server may already run in this folder that this app did not start. Another
+                # copy of this app or a unit written from another computer can do that.
+                # Scanning the process table is slow, so it runs on a thread and the row is
+                # updated later.
                 threading.Thread(target=process.adopt_running_state, daemon=True).start()
 
         return self._processes[server_id]
 
     def _prepare_remote_process(self, server_id: str, process) -> None:
-        """Everything about a remote server that only the far machine can answer.
+        """Ask the host for everything about a remote server that only it knows.
 
-        Whether it is running comes first: that is what the server list is waiting to
-        find out, and a machine that has gone away then says so after one connect
-        timeout instead of sitting through a second one for a player limit.
+        Whether the server runs comes first, because the server list needs that. An
+        unreachable host then costs one connect timeout and not a second one for the player
+        limit.
         """
         process.adopt_running_state()
         if process.host_unreachable:
@@ -1486,28 +1457,24 @@ class ServerManager(EventEmitter):
                 config.load()
                 process.set_max_players(config.get_int("max-players", process.max_players))
             except Exception:
-                # The player limit is a label on a status dot, not a reason to give up
-                # on a server whose state has already been established.
+                # The player limit is only shown on screen, so a failure here must not discard
+                # the state that was already found.
                 pass
 
     def refresh_server_states(self) -> None:
-        """Ask every machine which of its servers are up, without holding up the app.
+        """Ask every machine which of its servers are running, without blocking the app.
 
-        A server's state is never something this app can simply remember. One on another
-        computer keeps running while the app is closed and can be started from over
-        there while it is open; one on this computer can just as easily have been started
-        by another copy of this app, or by a unit that a copy on another computer wrote
-        onto this machine over SSH. Either way the answer is asked for, and asked for
-        again.
+        The state cannot be remembered. A server on another computer keeps running while the
+        app is closed and can be started from there. A local one can be started by another
+        copy of this app, or by a unit that a copy on another computer wrote here over SSH.
 
-        One worker for the whole sweep, and never two at once: a host that has gone away
-        holds each of its servers up for a connect timeout, and rounds that overlapped
-        would pile threads up behind it for as long as it stayed away.
+        One worker does the whole sweep and sweeps never overlap. An unreachable host takes a
+        connect timeout per server, and overlapping sweeps would pile up threads.
         """
-        # Before asking what is running: a server another copy of this app has just
-        # made on this machine is one this app has to know about before it can ask.
+        # Read the list first, because another copy of this app may have just made a server on
+        # this machine.
         self.absorb_external_changes()
-        # And a host that was asleep when something changed here is told now.
+        # A host that was unreachable when something changed gets its records now.
         self._mirror_to_hosts()
 
         if not self._remote_refresh.acquire(blocking=False):
@@ -1520,8 +1487,8 @@ class ServerManager(EventEmitter):
 
         def worker() -> None:
             try:
-                # One walk of this machine's processes for the whole sweep, rather than
-                # one per local server; every refresh_state below reads the same answer.
+                # Walk this machine's processes once for the whole sweep. Every refresh_state
+                # below uses the same result.
                 try:
                     running_server_pids(fresh=True)
                 except Exception:
@@ -1530,8 +1497,8 @@ class ServerManager(EventEmitter):
                     process = self.get_existing_process(server_id)
                     try:
                         if process is None:
-                            # Making the process is itself what asks, so there is
-                            # nothing more to do for one that was not there yet.
+                            # Creating the process already asks for the state, so there is
+                            # nothing more to do here.
                             self.get_process(server_id)
                         else:
                             process.refresh_state()
@@ -1579,13 +1546,13 @@ class ServerManager(EventEmitter):
         info = self._servers.get(server_id)
         if not info:
             return None
-        # The path object, not its text: for a remote server the object is what knows
-        # which machine the file is on.
+        # The path object and not its text, because the object knows which machine the file is
+        # on.
         return ConfigManager(info.server_dir)
 
-    # The three lists below count a server that is still stopping as running. It is: it is
-    # writing its world out. The window takes a server leaving this list as the moment to
-    # back it up, and quitting takes a server missing from it as one it can close on.
+    # The three lists below count a server that is stopping as running, because it is still
+    # writing its world. The window starts the backup when a server leaves this list, and
+    # quitting waits until the list is empty.
 
     def is_any_server_running(self) -> bool:
         return any(p.is_active for p in self._processes.values())
@@ -1596,10 +1563,8 @@ class ServerManager(EventEmitter):
     def get_running_local_server_ids(self) -> list[str]:
         """Running servers whose world is on this computer, including any still stopping.
 
-        The list closing the app works from. A server on a host is deliberately not in
-        it: that machine keeps it running on its own, and the copy of this app over
-        there is what saves and backs it up when the host is finished with it. See
-        shutdown_all_gracefully.
+        Closing the app works through this list. Servers on a host are left out, because their
+        own machine keeps them running. See shutdown_all_gracefully.
         """
         ids = []
         for server_id, process in self._processes.items():
@@ -1615,12 +1580,11 @@ class ServerManager(EventEmitter):
         return bool(self.get_running_local_server_ids())
 
     def server_bound_ports(self, info: ServerInfo) -> set[int]:
-        """The ports *info* claims once it starts, read from its own server.properties.
+        """The ports *info* uses once it starts, read from its server.properties.
 
-        A server on a machine this app is not talking to right now is left out rather
-        than waited for. The answer is wanted while a window is being built, and dialling
-        a computer that is asleep holds that window for the whole connect timeout to
-        learn nothing; the file is read again the moment the machine is back.
+        A server on a host that is not connected right now is left out. This is called while a
+        window is being built, and connecting to an unreachable host would block that window
+        for the whole connect timeout. The file is read again once the host is back.
         """
         default = default_port_for_edition(info.edition)
         try:
@@ -1629,20 +1593,18 @@ class ServerManager(EventEmitter):
             cfg = ConfigManager(info.server_dir)
             cfg.load()
             port = cfg.get_int("server-port", default)
-            # Bedrock's IPv6 port is configured separately, so read it rather than assume.
+            # Bedrock's IPv6 port is a separate setting, so read it.
             ports = {port, cfg.get_int("server-portv6", port + 1)} if is_bedrock(info.edition) else {port}
         except Exception:
             return set()
         return {p for p in ports if MIN_SERVER_PORT <= p <= MAX_SERVER_PORT}
 
     def ports_in_use(self, exclude_server_id: str = "", host_id: str = "") -> dict[int, str]:
-        """Ports the servers on one machine already claim, mapped to the server claiming each.
+        """The ports that servers on one machine use, mapped to the server that uses each.
 
-        One machine, because that is the only place a port can be contested: a server on
-        this computer and one on a host can both sit on 25565 and never notice each
-        other. Asking about every machine also meant reading server.properties over SFTP
-        from whatever asked -- which is the window's own thread, and a host that is
-        asleep holds it for the connect timeout before answering nothing.
+        Only one machine, because a server here and one on a host can both use port 25565.
+        Asking every host would also read server.properties over SFTP on the window's thread,
+        which blocks for the connect timeout when a host is unreachable.
         """
         wanted = str(host_id or "")
         owners: dict[int, str] = {}
@@ -1656,7 +1618,7 @@ class ServerManager(EventEmitter):
     def find_port_conflict(
         self, port: int, edition: str = EDITION_JAVA, exclude_server_id: str = "", host_id: str = ""
     ) -> str | None:
-        """Name of the server already holding *port* (or its Bedrock IPv6 partner), if any."""
+        """Name of the server already using *port* (or its Bedrock IPv6 port), if any."""
         owners = self.ports_in_use(exclude_server_id, host_id)
         for candidate in sorted(ports_bound_by(port, edition)):
             if candidate in owners:
@@ -1666,9 +1628,9 @@ class ServerManager(EventEmitter):
     def get_next_available_port(
         self, edition: str = EDITION_JAVA, exclude_server_id: str = "", host_id: str = ""
     ) -> int:
-        """The first port from this edition's default upwards that no server has claimed.
+        """The first port from this edition's default upwards that no server uses.
 
-        Bedrock steps in twos because it takes the next port for IPv6 as well.
+        Bedrock steps by two, because it also takes the next port for IPv6.
         """
         owners = self.ports_in_use(exclude_server_id, host_id)
         step = 2 if is_bedrock(edition) else 1
@@ -1685,8 +1647,8 @@ class ServerManager(EventEmitter):
         if cfg:
             cfg.load()
             cfg.set_value("server-port", port)
-            # Bedrock binds IPv6 separately; leaving it behind would collide with whichever
-            # server the old pair belonged to.
+            # Bedrock binds IPv6 separately. Left at its old value, it would conflict with the
+            # server that uses the old pair.
             if is_bedrock(info.edition):
                 cfg.set_value("server-portv6", port + 1)
             cfg.save()
@@ -1695,8 +1657,8 @@ class ServerManager(EventEmitter):
         info = self._servers.get(server_id)
         if not info:
             return BEDROCK_DEFAULT_PORT
-        # A Bedrock Edition server listens on this port itself; on a Java server the
-        # Bedrock traffic goes to Geyser, which uses its own configured port.
+        # A Bedrock server listens on this port itself. On a Java server the Bedrock traffic
+        # goes to Geyser, which has its own port.
         if is_bedrock(info.edition):
             try:
                 server_cfg = self.get_config(server_id)
@@ -1799,7 +1761,7 @@ class ServerManager(EventEmitter):
             return False
 
     def check_port_conflict(self, server_id: str) -> int | None:
-        """The port stopping this server from starting, because a running one holds it."""
+        """The port that keeps this server from starting, because a running server uses it."""
         info = self._servers.get(server_id)
         if not info:
             return None
@@ -1807,7 +1769,7 @@ class ServerManager(EventEmitter):
         if not mine:
             return None
         for sid, other in self._servers.items():
-            # Same machine only: two servers on different computers share a port happily.
+            # Same machine only. Two servers on different computers can use the same port.
             if sid == server_id or other.host_id != info.host_id:
                 continue
             proc = self._processes.get(sid)
@@ -1829,9 +1791,9 @@ class ServerManager(EventEmitter):
     def try_begin_mod_operation(self, server_id: str) -> bool:
         """begin_mod_operation, but only when nothing else is running on that server.
 
-        The check and the claim happen under one lock, so two requests that arrive
-        together cannot both get through. Start, the daily task and the web panel all
-        refuse while the claim is held.
+        The check and the claim happen under one lock, so two requests at the same moment
+        cannot both succeed. Start, the daily task and the web panel all refuse while the
+        claim is held.
         """
         if not server_id:
             return False
@@ -1860,12 +1822,12 @@ class ServerManager(EventEmitter):
         return int(self._mods_operation_counts.get(server_id, 0)) > 0
 
     def start_server(self, server_id: str) -> StartRefusal | None:
-        """Start a server after the checks every front end has to make first.
+        """Start a server after the checks that both the window and the web panel need.
 
-        Returns None once the process has been asked to start, or a StartRefusal that
-        says why it was not. The refusal carries the facts (which port, whose) as well
-        as a finished sentence, so the GTK window can keep its own dialog wording and
-        the web panel can show the sentence as it is.
+        Returns None once the process has been asked to start, or a StartRefusal with the
+        reason. The refusal has the facts, such as the port and who uses it, and a complete
+        sentence. The GTK window builds its own dialog text from the facts, and the web panel
+        shows the sentence.
         """
         info = self._servers.get(server_id)
         process = self.get_process(server_id)
@@ -1899,12 +1861,12 @@ class ServerManager(EventEmitter):
         return None
 
     def begin_closing(self) -> None:
-        """Refuse every start from now on, once a start already under way has begun."""
+        """Refuse every start from now on, after a start already in progress has begun."""
         with self._start_lock:
             self._closing = True
 
     def restart_server(self, server_id: str) -> None:
-        """Stop, wait for the world to be saved, then start again -- on a worker thread."""
+        """Stop, wait for the world to be saved, then start again. Runs on a worker thread."""
         threading.Thread(
             target=self._restart_and_wait, args=(server_id,), daemon=True, name=f"restart-{server_id}"
         ).start()
@@ -1923,8 +1885,8 @@ class ServerManager(EventEmitter):
 
     def _port_refusal(self, port_type: str, port: int, server_id: str, own_port: bool = False) -> StartRefusal:
         holder = self.running_server_name_on_port(port_type, port, server_id)
-        # The server's own listening port lives in server.properties; the Bedrock and voice
-        # chat ports belong to the tunnels, which are edited where the tunnels are managed.
+        # The server's own port is in server.properties. The Bedrock and voice chat ports
+        # belong to the tunnels and are changed where the tunnels are managed.
         if own_port:
             where = _("To change the port, open the Properties tab and edit the port under Network.")
         else:
@@ -1956,47 +1918,38 @@ class ServerManager(EventEmitter):
         return _("another server")
 
     def stop_all(self):
-        """Last-resort stop for teardown that cannot afford to wait.
+        """Stop every local server with a short wait, as a last step at quit.
 
-        shutdown_all_gracefully is the one that gives a world as long as it needs;
-        this runs from do_shutdown, where the main loop is already going away and
-        nothing is left to report progress to, so the grace period is short.
+        shutdown_all_gracefully gives a world as long as it needs. This runs from do_shutdown,
+        when the main loop is ending and no progress can be shown.
 
-        Servers on a host are left out of it, exactly as they are there: this app going
-        away is not a thing that happened to another computer.
+        Servers on a host are left out, because they keep running there.
         """
         self.begin_closing()
         self.playit_manager.stop()
         for server_id in self.get_running_local_server_ids():
             process = self._processes.get(server_id)
-            # One already stopping is left to finish. Waiting the short grace period here
-            # and then killing it in the middle of its save is the one outcome worse
-            # than leaving it alone.
+            # A server that is already stopping is left to finish. Killing it after the short
+            # wait here could cut off its save.
             if process and process.is_running:
                 process.stop_and_wait(timeout=EMERGENCY_STOP_SECONDS)
 
     def shutdown_all_gracefully(self, progress_callback: Callable[[float, str, str], None] | None = None) -> None:
-        """Stop every server running *on this computer* properly, and back its world up.
+        """Stop every server *on this computer*, wait for it to save, and back up its world.
 
-        This is what quitting the app runs in place of stop_all. Each server is asked to
-        save and exit and is only killed if it ignores that, and the auto backup a normal
-        stop would trigger is taken here too -- the poll loop that normally takes those is
-        tied to the window, which is on its way out by the time this matters.
+        Quitting the app runs this before stop_all. Each server is asked to save and exit, and
+        is only killed if it ignores that. The auto backup is taken here as well, because the
+        poll that normally takes it stops with the window.
 
-        Which servers those are is the whole point of the list below. A server on a host
-        is not one of them: it is kept alive by that machine's own service manager and
-        was already running before this window opened, so closing a window here has no
-        more business shutting it down than closing a browser tab has. It keeps running,
-        and the copy of this app on the host stops and backs it up when that machine's
-        app is closed -- including servers somebody started on it from over here, which
-        are, from the host's point of view, servers running on the host with nobody
-        local watching them.
+        Servers on a host are left out. Their machine's service manager keeps them running,
+        and the copy of this app on the host stops and backs them up when it closes. For that
+        copy they are local servers, even when they were started from here.
 
-        Blocking, and slow by design: callers run it on a worker thread and keep a
-        progress dialog up, reporting (fraction, title, detail).
+        Blocks and can take minutes. Call it from a worker thread with a progress dialog that
+        shows (fraction, title, detail).
         """
-        # A restart, daily task or web panel start landing after the list below was taken
-        # would be killed by stop_all ten seconds later, with no backup.
+        # A server started by a restart, a daily task or the web panel after the list below
+        # was made would be killed by stop_all ten seconds later, without a backup.
         self.begin_closing()
         running = self.get_running_local_server_ids()
         self.playit_manager.stop()
@@ -2004,8 +1957,8 @@ class ServerManager(EventEmitter):
             return
 
         want_backups = self.preferences.auto_backup_on_stop
-        # Stopping is one step per server, backing up another, so the bar spends half its
-        # length on each phase instead of jumping.
+        # One step to stop each server and one to back it up, so each phase takes half of the
+        # bar.
         steps = len(running) * (2 if want_backups else 1)
         step = 0
 
@@ -2017,18 +1970,17 @@ class ServerManager(EventEmitter):
             info = self.get_server(server_id)
             return info.name if info else server_id
 
-        # Everything comes down first and is only then backed up: if the machine is being
-        # shut down behind us, the servers being off is the part that has to happen early.
-        # A server that would not come down is remembered, because backing a world up
-        # while it is still being written to is how a backup ends up unrestorable.
+        # Stop every server first, then back them up. If the computer is shutting down,
+        # stopping them matters most. Remember a server that would not stop, because a backup
+        # of a world that is still being written may not restore.
         down: list[str] = []
         for server_id in running:
             name = name_of(server_id)
             base = step / steps
             report(base, _("Stopping servers"), _("Saving and stopping {}...").format(name))
 
-            # Nothing here says how far into its save a server is, so the elapsed seconds
-            # are the only honest sign of life while the bar sits on one step.
+            # The server does not report how far its save is, so show the elapsed seconds
+            # while the bar stands still.
             def on_wait(elapsed: float) -> None:
                 report(base, "", _("Saving and stopping {}... {}s").format(name, int(elapsed)))
 
@@ -2048,8 +2000,8 @@ class ServerManager(EventEmitter):
                     report(base + fraction / steps, "", _("{}: {}").format(name, message))
 
                 report(base, _("Backing up worlds"), _("Backing up {}...").format(name))
-                # A world with no folder yet just reports back that there was nothing to
-                # take; the save above already did the part that matters.
+                # A world without a folder reports that there was nothing to back up, which is
+                # fine because the server has already saved.
                 self.create_world_backup(server_id, auto=True, progress_callback=on_backup_progress)
                 step += 1
 
@@ -2116,7 +2068,7 @@ class ServerManager(EventEmitter):
         progress_callback=None,
         port: int | None = None,
     ) -> tuple[bool, str, ServerInfo | None]:
-        """Build a brand-new server out of a full backup."""
+        """Make a new server from a full backup."""
 
         def report(fraction: float, message: str) -> None:
             if progress_callback:
@@ -2130,8 +2082,8 @@ class ServerManager(EventEmitter):
 
         source = self.get_server(source_server_id) if source_server_id else None
 
-        # The archive is staged before it is copied into place, so the restore needs room
-        # for both copies at once.
+        # The archive is unpacked to a staging folder and then copied into place, so both
+        # copies have to fit on the disk.
         needed = install_space_needed(src.stat().st_size)
         available = free_bytes(SERVERS_DIR)
         if available < needed:
@@ -2171,8 +2123,8 @@ class ServerManager(EventEmitter):
             report(0.55, _("Copying server files..."))
             try:
                 for item in staged.iterdir():
-                    # The new server starts its own backup history rather than
-                    # inheriting the source server's archives.
+                    # The new server starts without backups and does not get the source
+                    # server's.
                     if item.name in backups.BACKUP_DIR_NAMES:
                         continue
                     destination = info.server_dir / item.name
@@ -2188,8 +2140,8 @@ class ServerManager(EventEmitter):
         try:
             cfg = ConfigManager(info.server_dir)
             cfg.load()
-            # A clone arrives on its source server's port, so a port of its own is what
-            # lets the original and the copy run side by side.
+            # A server made from a backup has the same port as its source, so give it its own.
+            # Both can then run at the same time.
             chosen_port = port or self.get_next_available_port(
                 edition, exclude_server_id=info.id, host_id=info.host_id
             )
@@ -2211,7 +2163,8 @@ class ServerManager(EventEmitter):
                 progress_callback=lambda frac, text: report(0.95 + frac * 0.05, text),
             )
         elif not is_bedrock(edition) and not self.java_manager.is_java_available(info.java_version):
-            # A failure costs nothing here: starting the server tries the download again.
+            # A failure here is harmless, because starting the server tries the download
+            # again.
             self.java_manager.download_jre_sync(
                 info.java_version, progress_callback=lambda frac, text: report(0.93 + frac * 0.07, text)
             )
@@ -2220,7 +2173,7 @@ class ServerManager(EventEmitter):
         return True, info.id, info
 
     def restore_world_backup(self, server_id: str, zip_path: Path, progress_callback=None) -> tuple[bool, str]:
-        """Put a backup back on disk, reporting (fraction, message) as it goes."""
+        """Restore a backup, reporting (fraction, message) on the way."""
 
         def report(fraction: float, message: str) -> None:
             if progress_callback:
@@ -2243,8 +2196,8 @@ class ServerManager(EventEmitter):
                 report(1.0, _("Restored."))
                 return True, _("Restored.")
 
-            # The runtime download reports 0..1 of its own, so it lands in the tail here
-            # rather than sending the bar back to the start.
+            # The runtime download reports its own 0..1, so map it to the last part of the
+            # bar.
             report(0.97, _("Downloading Bedrock server files..."))
             ok, detail = self.repair_bedrock_runtime(
                 server_id,

@@ -1,4 +1,4 @@
-"""The Web panel dialog: switch it on, pick the port, share the address, manage its users."""
+"""The Web panel dialog: turn it on, set the port, show the address and manage its users."""
 
 from __future__ import annotations
 
@@ -94,9 +94,9 @@ def _users_group(dialog, panel: WebPanel, manager: ServerManager) -> Adw.Prefere
         description=_(
             "Each user logs in with their own name and password and sees only the servers "
             "ticked for them. Anyone with a server can start and stop it, type into its "
-            "console, and change its mods, its picture and its message of the day -- give "
-            "it to people you would hand the keys to. Updating it to a newer Minecraft "
-            "version is left to administrators."
+            "console, and change its mods, its picture and its message of the day, so only "
+            "add people you trust. Only administrators can update it to a newer Minecraft "
+            "version."
         ),
     )
     rows: list[Gtk.Widget] = []
@@ -141,7 +141,7 @@ def _users_group(dialog, panel: WebPanel, manager: ServerManager) -> Adw.Prefere
 
 def _describe(user: WebUser, manager: ServerManager) -> str:
     if user.admin:
-        return _("Administrator — every server")
+        return _("Administrator, every server")
     names = [info.name for info in manager.servers if info.id in user.servers]
     if not names:
         return _("No servers")
@@ -224,7 +224,7 @@ def _edit_user(parent, panel: WebPanel, manager: ServerManager, on_done, user: W
         granted = [sid for sid, check in checks.items() if check.get_active()]
         panel.users.set_user(username, password or None, granted, admin_row.get_active())
         if user:
-            # Their sessions are dropped so a narrowed grant or new password takes effect now.
+            # Drop their sessions, so a removed server or a new password takes effect now.
             panel.sessions.logout_user(username)
         on_done()
 

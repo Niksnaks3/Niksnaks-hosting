@@ -1,7 +1,7 @@
-"""The web panel when someone leans on it: odd request framing, login floods, idle
+"""The web panel under bad or heavy use: invalid request framing, many logins at once, idle
 connections, and jobs that would write into one server folder at the same time.
 
-Run with:  python -m unittest
+Run with: python -m unittest
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("NIKSNAKS_HOSTING_DATA_DIR", _TMP.name)
 
@@ -45,7 +45,7 @@ def scratch() -> Path:
 
 
 def register_server(manager: ServerManager, name: str) -> ServerInfo:
-    """A Java server in a folder of its own, known to *manager* only: servers.json is shared."""
+    """A Java server in its own folder that only *manager* knows, because servers.json is shared."""
     root = scratch() / name
     root.mkdir()
     info = ServerInfo(
@@ -57,7 +57,7 @@ def register_server(manager: ServerManager, name: str) -> ServerInfo:
 
 def start_panel(manager: ServerManager) -> WebPanel:
     panel = WebPanel(manager)
-    # A users file of its own: the one in the data folder belongs to the other web tests.
+    # Its own users file, because the other web tests use the one in the data folder.
     panel.users = UserStore(path=scratch() / "web_users.json")
     panel.sessions = SessionStore(panel.users)
     ok, message = panel.start(0)
@@ -66,7 +66,7 @@ def start_panel(manager: ServerManager) -> WebPanel:
 
 
 def exchange(port: int, data: bytes, wait: float = 5.0) -> tuple[bytes, bool]:
-    """Send *data* as it is and read until the panel hangs up or *wait* runs out.
+    """Send *data* as it is and read until the panel closes the connection or *wait* is over.
 
     Returns what came back, and whether the panel closed the connection.
     """
@@ -119,7 +119,7 @@ def wait_until(condition, seconds: float = 5.0) -> bool:
 
 
 class PanelCase(unittest.TestCase):
-    """A panel of its own, with alice (one server) and boss (an admin)."""
+    """A separate panel with two users: alice has one server, and boss is an admin."""
 
     @classmethod
     def setUpClass(cls):
@@ -162,7 +162,7 @@ class PanelCase(unittest.TestCase):
 
 class RequestFramingTests(PanelCase):
     def test_negative_length_is_refused_at_once(self):
-        # Read as "until the browser hangs up", which never came: the login route kept
+        # This used to be read until the browser closed the connection. The login route kept
         # reading without a limit, before anyone had logged in.
         request = raw_request("POST", "/api/login", [("Content-Type", "application/json"), ("Content-Length", "-1")])
         received, closed = exchange(self.port, request + b'{"username": "x", "password": "y"')
@@ -211,8 +211,8 @@ class RequestFramingTests(PanelCase):
         self.assertTrue(closed)
 
     def test_body_a_route_does_not_read_is_not_taken_for_the_next_request(self):
-        # Logging out has no use for a body. It used to be left on the line, and the next
-        # request on the same connection was answered "400 Bad request".
+        # A logout does not use its body. The body used to stay unread, and the next request
+        # on the same connection got "400 Bad request".
         first = raw_request("POST", "/api/logout", [("Content-Length", "2")], b"{}")
         second = raw_request("GET", "/api/me", [("Connection", "close")])
         received, closed = exchange(self.port, first + second)
@@ -220,8 +220,8 @@ class RequestFramingTests(PanelCase):
         self.assertTrue(closed)
 
     def test_refusal_before_the_body_is_read_leaves_the_next_request_intact(self):
-        # A login that ran out answers before the command is read. The command used to be
-        # read as the next request, so logging in again failed with "400 Bad request".
+        # An expired login is refused before the command is read. The command was then taken
+        # for the next request, so logging in again failed with "400 Bad request".
         body = json.dumps({"command": "say hi"}).encode()
         first = raw_request("POST", f"/api/servers/{self.info.id}/console", [("Content-Length", str(len(body)))], body)
         second = raw_request("GET", "/api/me", [("Connection", "close")])
@@ -282,7 +282,7 @@ class LoginThrottleTests(unittest.TestCase):
             sessions.login("carol", "right-password", "10.0.0.9")
 
     def test_guessing_at_one_name_leaves_the_others_alone(self):
-        # Behind a reverse proxy every browser arrives from the proxy's own address.
+        # Behind a reverse proxy every browser has the proxy's address.
         sessions = SessionStore(self.store)
         for _ in range(LOGIN_FAILURES_ALLOWED):
             self.assertIsNone(sessions.login("carol", "nope", "127.0.0.1"))
@@ -327,7 +327,7 @@ class LoginThrottleTests(unittest.TestCase):
             for n in range(500):
                 sessions.login(f"name{n}", "x", "10.0.0.4")
             self.assertLessEqual(len(sessions._tries), 50)
-            with self.assertRaises(LoginThrottled):  # the running lockout was kept
+            with self.assertRaises(LoginThrottled):  # the running lockout stayed
                 sessions.login("carol", "right-password", "10.0.0.4")
 
     def test_expired_sessions_are_dropped(self):
@@ -372,8 +372,8 @@ class ConnectionTests(unittest.TestCase):
         self.manager = ServerManager()
 
     def test_idle_connection_is_closed(self):
-        # Without a timeout of its own, a connection that never sends a byte keeps its
-        # thread for good. The test shortens it rather than waiting the real one out.
+        # Without a timeout, a connection that never sends a byte would keep its thread
+        # forever. The test uses a shorter timeout than the real one.
         self.assertIsNotNone(api.PanelHandler.timeout)
         self.assertLessEqual(api.PanelHandler.timeout, 60)
         with mock.patch.object(api.PanelHandler, "timeout", 0.5):
@@ -401,7 +401,7 @@ class ConnectionTests(unittest.TestCase):
             for sock in idle:
                 sock.close()
         try:
-            # Once the idle connections are gone, their places are free again.
+            # Once the idle connections are closed, there is room for new ones.
             request = raw_request("GET", "/api/me", [("Connection", "close")])
             self.assertTrue(wait_until(lambda: statuses(exchange(port, request)[0]) == [401]))
         finally:
@@ -467,7 +467,7 @@ class JobClaimTests(PanelCase):
             self.assertEqual(sorted(a[0] for a in answers), [202, 409])
             refused = next(a for a in answers if a[0] == 409)
             self.assertIn("Something else is running", refused[1]["error"])
-            # While it runs, the app's Start button is refused as well.
+            # While it runs, the app's Start button refuses too.
             self.assertEqual(self.manager.start_server(self.info.id).kind, "mods")
             gate.set()
             job_id = next(a for a in answers if a[0] == 202)[1]["job_id"]
@@ -476,7 +476,7 @@ class JobClaimTests(PanelCase):
         self.assertFalse(self.manager.is_mod_operation_active(self.info.id))
 
     def test_jobs_wait_for_one_already_running(self):
-        # A mod install started from the app window, say.
+        # For example a mod install that was started in the app window.
         boss = self.logged_in("boss")
         alice = self.logged_in("alice")
         base = f"/api/servers/{self.info.id}"
@@ -510,7 +510,7 @@ class JobClaimTests(PanelCase):
                 answer = self.call(alice, "POST", path, {"project_id": "P1", "version_id": "V1"})
                 self.assertEqual(answer[0], 409, answer[1])
                 self.assertIn("Stop the server", answer[1]["error"])
-                self.assertFalse(self.manager.is_mod_operation_active(self.info.id))  # the claim was handed back
+                self.assertFalse(self.manager.is_mod_operation_active(self.info.id))  # the claim was released
 
 
 if __name__ == "__main__":

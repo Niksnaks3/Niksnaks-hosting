@@ -233,7 +233,7 @@ class WindowsTrayManager:
         self._wndproc = None
 
     def set_status(self, message: str) -> None:
-        self._status_message = f"Niksnaks-Hosting \u2014 {message}" if message else "Niksnaks-Hosting"
+        self._status_message = f"Niksnaks-Hosting: {message}" if message else "Niksnaks-Hosting"
         self._update_tooltip()
 
     def _update_tooltip(self) -> None:

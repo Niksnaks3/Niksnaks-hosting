@@ -25,16 +25,14 @@ from PyInstaller.utils.win32.versioninfo import (
 PROJECT = Path(SPECPATH).resolve().parents[1]
 PREFIX = Path(os.environ.get("MSYS_PREFIX", "C:/msys64/ucrt64"))
 
-# Read straight from version.py rather than duplicating the number here, the same
-# way the .iss installer script does -- one source of truth for the version that
-# actually ships, instead of a metadata field that quietly drifts from it.
+# Read from version.py, as the .iss installer script does, so the version is in one place.
 _version_line = (PROJECT / "niksnaks_hosting" / "version.py").read_text(encoding="utf-8")
 APP_VERSION = _version_line.split('"')[1]
 _version_tuple = tuple(int(part) for part in APP_VERSION.split(".")) + (0, 0, 0, 0)
 _version_tuple = _version_tuple[:4]
 
-# Without this, Windows' file Properties -> Details tab is blank: no company, no
-# description, no product version -- just whatever PyInstaller leaves default.
+# Without this, the Details tab of the file's Properties in Windows has no company, no
+# description and no product version.
 VERSION_INFO = VSVersionInfo(
     ffi=FixedFileInfo(
         filevers=_version_tuple,
@@ -74,9 +72,9 @@ CONSOLE = os.environ.get("NIKSNAKS_CONSOLE") == "1"
 binaries = []
 datas = []
 # PyGObject loads gi.overrides.* through its own dynamic importer, so PyInstaller
-# never sees the imports and leaves them out. Without them the frozen app is
-# missing API that exists when running from source -- Gtk.TextBuffer.create_tag,
-# the GLib.Variant helpers, and so on -- which fails at runtime, not at build time.
+# does not see the imports and leaves them out. The frozen app then lacks API that exists
+# when running from source, such as Gtk.TextBuffer.create_tag and the GLib.Variant
+# helpers. The build succeeds and the app fails at runtime.
 hiddenimports = (
     collect_submodules("niksnaks_hosting")
     + collect_submodules("gi.overrides")
@@ -144,7 +142,7 @@ for theme in ("Adwaita", "hicolor"):
 # --- Application resources ---------------------------------------------------
 datas.append((str(PROJECT / "niksnaks_hosting" / "gtk_ui" / "style.css"), "niksnaks_hosting/gtk_ui"))
 datas.append((str(PROJECT / "niksnaks_hosting" / "gtk_ui" / "style-dark.css"), "niksnaks_hosting/gtk_ui"))
-# The web panel's page: served straight from the package folder, so it ships beside it.
+# The web panel serves its page from the package folder, so include it there.
 for asset in (PROJECT / "niksnaks_hosting" / "web" / "static").iterdir():
     datas.append((str(asset), "niksnaks_hosting/web/static"))
 

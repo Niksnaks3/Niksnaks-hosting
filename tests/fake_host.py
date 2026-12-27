@@ -1,4 +1,4 @@
-"""A host whose disk is a folder on this computer, so remote code runs without SSH."""
+"""A host whose disk is a folder on this computer, to run the remote code without SSH."""
 
 from __future__ import annotations
 

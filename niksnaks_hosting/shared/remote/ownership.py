@@ -1,25 +1,21 @@
-"""Who is currently driving a server, written down where the other app can see it.
+"""A marker file in a server folder that says which copy of this app manages the server.
 
-Adoption makes it normal for two installs of this app to be pointed at the same server
-folder: the one on the host that created it, and this one. That is fine -- the service
-manager owns the process, and starts and stops are idempotent -- right up until both of
-them start it at once, which puts two JVMs on one world directory and corrupts it.
+After adoption, two installs can use the same server folder: the one on the host that made it,
+and this one. That is safe as long as they do not both start it at the same moment. That would
+put two JVMs on one world folder and corrupt it.
 
-RemoteService.foreign_process_pid() catches the collision that has already happened. This
-catches the one that is about to: a marker in the server folder, refreshed while the
-server runs, saying which install is looking after it. A marker nobody has touched for a
-few minutes is left over from an app that was closed, and means nothing.
+RemoteService.foreign_process_pid() finds a server that is already running. The marker shows
+that another install is about to start one, or manages it. It is refreshed while the server
+runs. A marker that nobody has refreshed for a few minutes is left from an app that was
+closed, and is ignored.
 
-The marker answers a second question too. A server started by another copy of this app is
-reachable only through the inbox in its folder, and only because that copy is watching
-the inbox and typing what arrives into the process. Whether anyone is doing that is not
-something the folder shows on its own -- an unread inbox looks exactly like one that has
-not been read *yet* -- so the marker says it, and a stop that would otherwise sit there
-unanswered until the world got killed can say plainly that nothing is listening.
+The marker also says whether anyone reads the folder's inbox. A server started by another copy
+of this app only takes commands through that inbox, and only while that copy watches it. The
+inbox itself does not show that. With the marker, a stop can report that nothing is listening.
+Without it, the stop would wait and then kill the server.
 
-It is advisory on purpose. Nothing here can stop a determined second app, and a lock file
-that outlived a crash would be worse than the problem -- a server that cannot be started
-and no obvious way to say it is fine.
+The marker is advisory and does not block a start. A real lock that stayed after a crash would
+leave a server that cannot be started.
 """
 
 from __future__ import annotations
@@ -36,13 +32,13 @@ from niksnaks_hosting.shared.utils.constants import DATA_DIR
 
 OWNER_FILE = "niksnaks-owner.json"
 
-# Identifies this installation, not this run: closing and reopening the app has to look
-# like the same owner, or every restart would look like a second app appearing.
+# Identifies this installation and not this run, so restarting the app does not look like a
+# second app.
 INSTALL_ID_FILE = DATA_DIR / "install-id"
 
-# How often a running server's marker is touched, and how long a marker stays meaningful
-# after that. The gap between them is generous because a laptop that slept through a
-# refresh has not stopped owning anything.
+# How often a running server's marker is refreshed, and how long it stays valid after that.
+# The second is much longer, because a laptop that slept through a refresh still manages its
+# servers.
 HEARTBEAT_SECONDS = 30.0
 STALE_AFTER_SECONDS = 300.0
 
@@ -51,18 +47,17 @@ _cached_id: str = ""
 
 @dataclass
 class Owner:
-    """What the marker in a server folder says."""
+    """The contents of the marker in a server folder."""
 
     install_id: str
     label: str
     at: float
-    # Whether this owner is watching the folder's inbox and typing what arrives into
-    # the server. Everything that writes a marker does, so this is only ever false for
-    # a marker left by a release that did not have the console channel at all.
+    # Whether this owner watches the folder's inbox and sends the lines to the server. Every
+    # current release does. It is only false for a marker from a release without the inbox.
     console: bool = False
     pid: int = 0
-    # Which computer that install is on. Empty for a marker written by a release from
-    # before closing the app had to tell "another copy here" from "somebody over SSH".
+    # The computer that install is on. Empty for a marker from a release that did not record
+    # it.
     machine: str = ""
 
     @property
@@ -79,7 +74,7 @@ class Owner:
 
 
 def install_id() -> str:
-    """A stable id for this installation, made once and kept."""
+    """A fixed id for this installation, made once and saved."""
     global _cached_id
     if _cached_id:
         return _cached_id
@@ -97,14 +92,14 @@ def install_id() -> str:
         INSTALL_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
         INSTALL_ID_FILE.write_text(_cached_id, encoding="ascii")
     except Exception:
-        # An id that cannot be saved still works for this run; the only cost is that the
-        # next run looks like a different app, which is the safe direction to be wrong in.
+        # An id that cannot be saved still works for this run. The next run then looks like a
+        # different app, which gives an extra warning but no damage.
         pass
     return _cached_id
 
 
 def this_machine() -> str:
-    """The name of the computer this app is running on, as far as it can tell."""
+    """The name of the computer this app runs on."""
     try:
         return socket.gethostname() or ""
     except Exception:
@@ -112,7 +107,7 @@ def this_machine() -> str:
 
 
 def install_label() -> str:
-    """Something a person reading the warning can act on: which machine is the other one."""
+    """The other machine's name, for the warning the user sees."""
     machine = this_machine()
     user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     if machine and user:
@@ -121,11 +116,10 @@ def install_label() -> str:
 
 
 def read_owner(server_dir: Any) -> Owner | None:
-    """Whatever the marker says, or None if there is not one that can be read.
+    """The marker's contents, or None if there is none that can be read.
 
-    *server_dir* is the folder itself -- a Path for a server on this machine, a
-    RemotePath for one on a host. Both answer read_text the same way, which is what
-    lets one copy of this file serve a local server and a remote one.
+    *server_dir* is the folder object, a Path for a server on this machine and a RemotePath
+    for one on a host. Both have read_text, so this works for both.
     """
     try:
         data = json.loads((server_dir / OWNER_FILE).read_text(errors="replace"))
@@ -147,7 +141,7 @@ def read_owner(server_dir: Any) -> Owner | None:
 
 
 def other_owner(server_dir: Any) -> Owner | None:
-    """A different install that has been looking after this server recently."""
+    """A different install that managed this server recently."""
     owner = read_owner(server_dir)
     if owner is None or owner.is_us or not owner.fresh or not owner.install_id:
         return None
@@ -155,48 +149,44 @@ def other_owner(server_dir: Any) -> Owner | None:
 
 
 def owner_on_this_machine(server_dir: Any) -> Owner | None:
-    """Another install of this app, on *this* computer, currently looking after a server.
+    """Another install of this app on *this* computer that manages the server now.
 
-    The question closing the app has to ask about a server it did not start itself. One
-    being run by a second install here is that install's to look after, and it will save
-    and back it up when its own window closes. One started from another computer over
-    SSH has nobody on this machine watching it -- the app at the far end deliberately
-    leaves it running when it closes -- so on the machine the world actually lives on,
-    this app is the last one that can write it out, and it must not walk away from that.
+    Closing the app uses this for a server it did not start. A second install on this computer
+    saves and backs up its own server when it closes. A server started from another computer
+    over SSH has nobody here watching it, because that app leaves it running when it closes.
+    The world is on this computer, so this app then has to stop and save it.
 
-    A marker nobody has refreshed for a few minutes means the same thing as no marker at
-    all: whatever wrote it is gone, and the server is this app's to see off.
+    A marker that was not refreshed for a few minutes counts as no marker.
     """
     owner = other_owner(server_dir)
     if owner is None:
         return None
     if owner.machine:
         return owner if owner.machine == this_machine() else None
-    # Written by a release that did not record the machine. The label ends in the
-    # hostname, so the same account on this computer matches ours exactly and anything
-    # else is treated as elsewhere -- the safe way round to be wrong, since a world left
-    # running with nobody to write it out is the outcome worth avoiding.
+    # Written by a release that did not record the machine. The label ends in the hostname, so
+    # the same account on this computer matches exactly. Anything else counts as another
+    # computer. If that is wrong, the server is stopped and saved, which is safer than leaving
+    # it running.
     return owner if owner.label == install_label() else None
 
 
 def console_is_watched(server_dir: Any) -> bool:
-    """Whether some copy of this app is currently reading this folder's inbox.
+    """Whether a copy of this app reads this folder's inbox right now.
 
-    The question a stop has to ask before it sends one: a line appended to the inbox of
-    a server nobody is watching sits there unread, and waiting out the grace period on
-    that only ends in a server being killed with its world half written.
+    A stop checks this first. A line in an inbox that nobody reads does nothing, and at the
+    end of the wait the server would be killed while its world is half written.
     """
     owner = read_owner(server_dir)
     return bool(owner and owner.fresh and owner.console)
 
 
 def claim(server_dir: Any, pid: int = 0) -> None:
-    """Say this app is looking after the server now, and stamp the time."""
+    """Record that this app manages the server now, with the time."""
     payload = {
         "install_id": install_id(),
         "label": install_label(),
         "at": time.time(),
-        # Everything that writes a marker is watching the inbox by the time it does.
+        # Everything that writes a marker already watches the inbox at that point.
         "console": True,
         "pid": int(pid or 0),
         "machine": this_machine(),
@@ -204,15 +194,15 @@ def claim(server_dir: Any, pid: int = 0) -> None:
     try:
         (server_dir / OWNER_FILE).write_text(json.dumps(payload, indent=2))
     except Exception:
-        # Not being able to write the marker is not a reason to refuse to run a server.
+        # A server may run even when its marker cannot be written.
         pass
 
 
 def release(server_dir: Any) -> None:
-    """Stop claiming it, so another app sees the folder as free straight away.
+    """Remove this app's marker, so another app sees the folder as free at once.
 
-    Only this app's own marker is removed. Deleting someone else's would be the one way
-    this file could make the collision it exists to prevent more likely.
+    Only this app's own marker is removed. Removing someone else's could cause the double
+    start that the marker is there to prevent.
     """
     try:
         owner = read_owner(server_dir)

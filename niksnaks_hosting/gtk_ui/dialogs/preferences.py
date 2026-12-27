@@ -157,8 +157,7 @@ def show_preferences_window(
 
     page.add(group)
 
-    # Without a manager there is nothing that could delete a server properly, and a
-    # half-working "delete everything" is worse than not offering it.
+    # Without a manager nothing can delete a server properly, so the reset is not offered.
     if server_manager is not None:
         page.add(_reset_group(win, parent, preferences, server_manager))
 
@@ -172,19 +171,17 @@ def _reset_group(
     preferences: PreferencesManager,
     server_manager: ServerManager,
 ) -> Adw.PreferencesGroup:
-    """The way back to a copy of the app that has never been used.
+    """The group with the button that resets the app to a fresh install.
 
-    A button rather than a switch row, because it is not a setting and there is no
-    flipping it back, and the red line under it is the whole point of the group:
-    everything else in this window changes how the app behaves, and this one throws
-    away what it has.
+    A button and not a switch row, because it cannot be turned back. Every other setting
+    changes how the app behaves. This one deletes data, so it has a warning in red.
     """
     group = Adw.PreferencesGroup(
         title=_("Reset"),
         description=_(
             "Start over with a copy of Niksnaks-Hosting that has never been used. "
-            "Servers you run on another machine over SSH are left alone: they keep "
-            "running over there, and this app simply stops keeping track of them."
+            "Servers you run on another machine over SSH are left alone. They keep "
+            "running there, and only this app stops keeping track of them."
         ),
     )
 
@@ -215,11 +212,10 @@ def _reset_group(
     return group
 
 def _ssh_hosts_manager():
-    """The registry of hosts, or None on an install that cannot talk SSH at all.
+    """The registry of hosts, or None when the app has no SSH support.
 
-    Opening Settings must not be the thing that first drags in the SSH stack, so it is
-    asked for only once a reset is actually on the table -- and a build that shipped
-    without paramiko is no reason a reset should not still clear this computer.
+    Asked for only when a reset is started, so opening Settings does not import the SSH
+    modules. A build without paramiko can still reset this computer.
     """
     try:
         from niksnaks_hosting.shared.remote.hosts_manager import get_hosts_manager
@@ -234,11 +230,10 @@ def _confirm_reset(
     preferences: PreferencesManager,
     manager: ServerManager,
 ) -> None:
-    """Say exactly what is about to go, and what is not, before any of it does.
+    """List what will be deleted and what will not, before anything happens.
 
-    Deleting one server puts an undo toast up for six seconds. Nothing here can do that
-    -- the worlds, the backups and the settings all go at once -- so this dialog is the
-    only chance anybody gets, and it is worth spending words on.
+    Deleting one server shows an undo toast for six seconds. A reset has no undo, so this
+    dialog is the only warning.
     """
     hosts = _ssh_hosts_manager()
     local = [info for info in manager.servers if not info.is_remote]
@@ -269,8 +264,8 @@ def _confirm_reset(
     lines.append(
         _(
             "Every setting, every Java runtime the app downloaded and everything in its "
-            "cache goes with them. None of it can be undone, and there is nothing left "
-            "behind to restore from."
+            "cache is deleted too. This cannot be undone, and no backup is left to "
+            "restore from."
         )
     )
 
@@ -278,16 +273,16 @@ def _confirm_reset(
         lines.append(
             _(
                 "The 1 server you run on a machine over SSH is not deleted. It keeps "
-                "running exactly as it is, nothing on that machine is touched, and that "
-                "machine's own copy of Niksnaks-Hosting still has it."
+                "running, nothing on that machine is changed, and that machine's own copy of "
+                "Niksnaks-Hosting still has it."
             )
         )
     elif remote:
         lines.append(
             _(
                 "The {} servers you run on machines over SSH are not deleted. They keep "
-                "running exactly as they are, nothing on those machines is touched, and "
-                "each machine's own copy of Niksnaks-Hosting still has them."
+                "running, nothing on those machines is changed, and each machine's own copy "
+                "of Niksnaks-Hosting still has them."
             ).format(len(remote))
         )
 
@@ -309,7 +304,7 @@ def _confirm_reset(
         )
 
     lines.append(
-        _("Niksnaks-Hosting closes when it is done. Open it again and it is the app you installed.")
+        _("Niksnaks-Hosting closes when it is done. The next time you open it, it is like a new install.")
     )
     dialog.set_body("\n\n".join(lines))
 
@@ -325,8 +320,8 @@ def _confirm_reset(
 
     def on_response(_d, response):
         if response == "reset":
-            # Queued rather than run here, so this dialog is finished dismissing before
-            # the settings page it was presented on is closed underneath it.
+            # Queued, so this dialog is dismissed before the settings page it was opened from
+            # closes.
             GLib.idle_add(start)
 
     dialog.connect("response", on_response)
@@ -339,16 +334,16 @@ def _run_reset(
     manager: ServerManager,
     hosts,
 ) -> None:
-    """Take the app apart, with something on screen saying so the whole time."""
+    """Reset the app, with a progress dialog on screen."""
     from niksnaks_hosting.shared.utils import factory_reset
 
-    # This page is showing settings that are about to stop existing, and what replaces
-    # it belongs to the window rather than to a page being dismantled underneath it.
+    # This page shows settings that are about to be deleted, so the progress dialog belongs to
+    # the window.
     win.close()
 
-    # The window's polls have to stop before anything is killed. Left running, the
-    # runtime poll would watch every server on this computer go down at once and start
-    # an auto backup of each one -- into the folders the worker is about to delete.
+    # Stop the window's polls before anything is killed. Otherwise the runtime poll sees every
+    # server stop at once and starts an auto backup of each, into the folders the worker is
+    # about to delete.
     parent.shutdown_background()
 
     progress = ProgressDialog(
@@ -369,9 +364,9 @@ def _run_reset(
         GLib.idle_add(done)
 
     def begin() -> bool:
-        # Queued so the dialog above is on screen first. The records go on this thread,
-        # where dropping the rows and killing the processes is quick, and it is what
-        # stops anything else reading a server whose folder is about to be deleted.
+        # Queued so the dialog above is on screen first. The records are removed on this
+        # thread, because that is quick and nothing can then read a server whose folder is
+        # about to be deleted.
         plan = factory_reset.prepare(manager, preferences)
         threading.Thread(target=worker, args=(plan,), daemon=True).start()
         return False
@@ -379,11 +374,10 @@ def _run_reset(
     GLib.idle_add(begin)
 
 def _finish_reset(parent: Gtk.Window, report) -> None:
-    """Say what the reset could not get rid of, and close the app either way.
+    """Report what the reset could not delete, then close the app.
 
-    Closing is not tidiness. Every manager in this process is still holding servers,
-    settings and hosts that no longer exist anywhere on disk, and the only honest way
-    back from that is the launch that reads it all in again.
+    It always closes. The managers in this process still hold servers, settings and hosts that
+    are gone from disk, and only a new launch reads everything again.
     """
 
     def quit_app(*_args) -> None:
@@ -399,9 +393,8 @@ def _finish_reset(parent: Gtk.Window, report) -> None:
 
     lines = []
     if report.kept_keys:
-        # The dialog promised the keys would come back off; say plainly where they did
-        # not, rather than leaving a live credential on a machine this app has just
-        # finished forgetting without mentioning it.
+        # The dialog said the keys would be removed, so name the hosts where that failed. A
+        # key left behind still gives access.
         lines.append(
             _(
                 "These machines could not be reached, so this app's login key is still "

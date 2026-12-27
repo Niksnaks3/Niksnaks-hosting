@@ -72,8 +72,8 @@ FORGE_OPTIMISATION_MODS = [
     ("spark", _("spark")),
 ]
 
-# Canary is Lithium's Forge port and Embeddium only helps a client, so NeoForge servers
-# take Lithium itself plus the tuning mods that publish a NeoForge build.
+# Canary is Lithium's Forge port, and Embeddium only helps a client. NeoForge servers get
+# Lithium itself plus the performance mods that publish a NeoForge build.
 NEOFORGE_OPTIMISATION_MODS = [
     ("lithium", _("Lithium")),
     ("ferrite-core", _("FerriteCore")),
@@ -97,8 +97,8 @@ DIFFICULTY_MODES = [*DIFFICULTIES, "hardcore"]
 
 COMMON_JAVA_VERSIONS = [8, 11, 16, 17, 21, 25]
 
-# Not a host id: the last entry of the "Runs on" list is a way in to the add-host page.
-# Real host ids are hex (uuid4().hex[:12]) and this computer is "", so neither collides.
+# Not a host id. The last entry of the "Runs on" list opens the add-host page. Real host ids
+# are hex (uuid4().hex[:12]) and this computer is "", so neither can equal this.
 ADD_HOST_SENTINEL = "__add-host__"
 
 class CreateServerDialog(Adw.Dialog):
@@ -117,20 +117,21 @@ class CreateServerDialog(Adw.Dialog):
         self._loader_fetch_key: tuple[str, str] = ("", "")
         self._icon_source_path: str = ""
         self._world_import_source_path: str = ""
-        # Once the user picks a port themselves, the edition's default stops overwriting it.
+        # Once the user picks a port, the edition's default no longer overwrites it.
         self._port_edited: bool = False
         self._suppress_port_change: bool = False
         self._port_conflict_name: str | None = None
-        # Rebuilding the "Runs on" list re-fires notify::selected, which would otherwise
-        # re-enter _on_host_changed and re-open the add-host page from its own success.
+        # Rebuilding the "Runs on" list fires notify::selected again. Without this flag that
+        # would call _on_host_changed and reopen the add-host page.
         self._suppress_host_change: bool = False
-        # Where the picker goes back to when the add-host detour is cancelled.
+        # The choice the picker returns to when adding a host is cancelled.
         self._last_host_id: str = ""
         self._host_probe_running: bool = False
-        # Bumped to disown an attempt the user has navigated away from; a connect can
-        # take CONNECT_TIMEOUT (20s), which is long enough to start a second one.
+        # Raised to ignore an attempt the user has navigated away from. A connect can take
+        # CONNECT_TIMEOUT (20 s), long enough to start a second one.
         self._host_probe_gen: int = 0
-        # label, archive path, id of the server it came from ("" when browsed off disk)
+        # Label, archive path, and the id of the server it came from ("" when picked from
+        # disk).
         self._backup_choices: list[tuple[str, Path, str]] = []
         self._backup_edition: str = EDITION_JAVA
 
@@ -469,7 +470,7 @@ class CreateServerDialog(Adw.Dialog):
     def _refresh_host_row(self, select_id: str | None = None) -> None:
         from niksnaks_hosting.shared.remote.hosts_manager import get_hosts_manager
 
-        # Read the current choice before the id list is replaced under it.
+        # Read the current choice before the id list is replaced.
         target = select_id if select_id is not None else self._selected_host_id()
 
         hosts = get_hosts_manager().all_hosts()
@@ -494,7 +495,7 @@ class CreateServerDialog(Adw.Dialog):
         return ""
 
     def _selected_host_id(self) -> str:
-        # The sentinel is a way in to a page, never somewhere to put a server.
+        # This entry opens a page. It is not a place to put a server.
         host_id = self._raw_selected_host_id()
         return "" if host_id == ADD_HOST_SENTINEL else host_id
 
@@ -503,21 +504,21 @@ class CreateServerDialog(Adw.Dialog):
             return
 
         if self._raw_selected_host_id() == ADD_HOST_SENTINEL:
-            # Replacing a combo row's model from inside its own notify::selected frees
-            # the list it is still emitting from, which segfaults GTK. Hand the work to
-            # the main loop so the emission has finished by the time it runs.
+            # Replacing a combo row's model inside its own notify::selected frees the list it
+            # is still emitting from, which crashes GTK with a segfault. idle_add runs it
+            # after the signal has finished.
             GLib.idle_add(self._enter_add_host_page)
             return
 
         self._last_host_id = self._selected_host_id()
         self._apply_host_rules()
-        # A port is only taken on one machine, so moving the server changes both the
-        # suggestion and whether what is in the row is a clash at all.
+        # A port is only taken on one machine, so moving the server changes both the suggested
+        # port and whether the current one conflicts.
         self._refresh_port_defaults()
         self._validate()
 
     def _enter_add_host_page(self) -> bool:
-        # Put the picker back first, so backing out of the detour leaves no trace.
+        # Restore the picker first, so cancelling leaves the choice as it was.
         self._refresh_host_row(select_id=self._last_host_id)
         self._open_add_host_page()
         return False
@@ -535,12 +536,11 @@ class CreateServerDialog(Adw.Dialog):
         )
 
     def _bedrock_allowed(self, host_id: str) -> tuple[bool, str]:
-        """Whether this host can run Bedrock, answered without connecting to ask.
+        """Whether this host can run Bedrock, answered without connecting.
 
-        Mojang publishes Bedrock for 64-bit Intel and AMD only, on Windows and Linux. The
-        platform and architecture were written down the first time the host was reached,
-        so a host that has never been connected to gets the benefit of the doubt and is
-        told at install time instead.
+        Mojang publishes Bedrock only for 64-bit Intel and AMD, on Windows and Linux. The
+        platform and architecture are saved the first time a host is reached. A host that has
+        never been reached counts as able, and the install reports it if it is not.
         """
         if not host_id:
             return True, ""
@@ -562,12 +562,11 @@ class CreateServerDialog(Adw.Dialog):
 
     @staticmethod
     def _remote_platform_blocking(host_id: str) -> str:
-        """Like _remote_platform, but connects to find out if it has to.
+        """Like _remote_platform, but connects when the platform is not known yet.
 
-        Takes the host id rather than reading the picker, because this only ever runs
-        on a worker thread -- a host that is slow to answer or unreachable must not
-        freeze the wizard -- and the picker is a widget, which is not safe to touch
-        from one. The caller reads it on the main thread and passes it in.
+        Runs on a worker thread, because an unreachable host would freeze the wizard. Widgets
+        may not be read from a worker, so the caller reads the picker on the main thread and
+        passes the host id in.
         """
         if not host_id:
             return ""
@@ -642,7 +641,7 @@ class CreateServerDialog(Adw.Dialog):
         self._host_status.set_visible(bool(text))
 
     def _cancel_host_probe(self) -> None:
-        """Stop caring about an attempt in flight; its thread finishes and is ignored."""
+        """Ignore the attempt in progress. Its thread still finishes."""
         self._host_probe_gen += 1
         self._host_probe_running = False
         set_host_form_editable(self._host_form, True)
@@ -678,14 +677,14 @@ class CreateServerDialog(Adw.Dialog):
                 self._validate()
                 return
 
-            # Straight back to where the wizard left off, with the new machine chosen.
+            # Back to the page the wizard was on, with the new host selected.
             self._set_host_status("", error=False)
             self._last_host_id = host.id
             self._refresh_host_row(select_id=host.id)
             self._apply_host_rules()
             self._refresh_port_defaults()
-            # The host works either way; a detail here means key login could not be set
-            # up, which only matters once the app is closed. Said, not blocked on.
+            # The host works either way. A detail here means key login could not be set up,
+            # which only matters after the app closes, so it is shown without blocking.
             self._host_row.set_subtitle(
                 detail or _("This computer, or another one you connect to over SSH")
             )
@@ -703,11 +702,10 @@ class CreateServerDialog(Adw.Dialog):
         )
 
     def _offer_adoption(self, host) -> None:
-        """If this app is already installed over there, say so before making a new server.
+        """Offer to adopt servers when this app is already installed on the host.
 
-        This is the moment the offer matches what the user is thinking: they have just
-        pointed the app at a machine, and if that machine is already running servers,
-        creating another one is probably not what they came for.
+        A user who has just added a machine that already runs servers probably wants those,
+        not a new one.
         """
 
         def worker() -> None:
@@ -767,9 +765,9 @@ class CreateServerDialog(Adw.Dialog):
         return self._selected_edition() == EDITION_BEDROCK
 
     def _effective_edition(self) -> str:
-        """The edition the new server will end up being.
+        """The edition the new server will have.
 
-        A backup carries its own edition, so the archive decides rather than the combo.
+        A backup has its own edition, so the archive decides and the combo is ignored.
         """
         if self._using_backup():
             return self._backup_edition
@@ -781,9 +779,9 @@ class CreateServerDialog(Adw.Dialog):
     def _port_conflict(self) -> str | None:
         """The conflict as of the last port or edition change.
 
-        Answering this means reading every server's server.properties, and both the row
-        and the Create button ask on the same change, so the answer is worked out once
-        in _refresh_port_row and read from here.
+        Working it out reads every server's server.properties. The row and the Create button
+        both need it on the same change, so _refresh_port_row works it out once and both read
+        it here.
         """
         return self._port_conflict_name
 
@@ -795,7 +793,7 @@ class CreateServerDialog(Adw.Dialog):
         self._validate()
 
     def _refresh_port_defaults(self) -> None:
-        """Move an untouched port onto the first one free for the chosen edition."""
+        """Set the port to the first free one for the chosen edition, unless the user changed it."""
         if not self._port_edited:
             self._suppress_port_change = True
             self._port_row.set_value(
@@ -822,7 +820,7 @@ class CreateServerDialog(Adw.Dialog):
 
         self._port_row.remove_css_class("error")
         if is_bedrock(self._effective_edition()):
-            # Bedrock Dedicated Server takes the next port up for IPv6 as well.
+            # Bedrock Dedicated Server also uses the next port up, for IPv6.
             self._port_row.set_subtitle(_("Players connect on this port; {} is used for IPv6").format(port + 1))
         else:
             self._port_row.set_subtitle(_("Players connect on this port. Each server needs its own."))
@@ -847,21 +845,21 @@ class CreateServerDialog(Adw.Dialog):
     def _apply_edition_visibility(self) -> None:
         bedrock = self._is_bedrock()
 
-        # Bedrock Dedicated Server is a native binary: no mod loader and no Java runtime.
+        # Bedrock Dedicated Server is a native binary, with no mod loader and no Java runtime.
         self._loader_row.set_visible(not bedrock)
         self._loader_version_row.set_visible(not bedrock)
         self._java_version_row.set_visible(not bedrock)
         self._mods_group.set_visible(not bedrock)
 
-        # It has no heap either, so the same number becomes an OS-enforced ceiling. A backup
-        # decides the edition itself, so the label follows the archive rather than the combo.
+        # It has no heap either, so the operating system enforces the same number as a limit.
+        # A backup decides the edition, so the label follows the archive and not the combo.
         limited = self._backup_edition == EDITION_BEDROCK if self._using_backup() else bedrock
         self._ram_row.set_title(_("Memory Limit (MB)") if limited else _("Allocated RAM (MB)"))
         self._ram_row.set_subtitle(
             _("Hard ceiling enforced by the system; the server stops if it is exceeded") if limited else ""
         )
 
-        # Bedrock has no level-type, but it does import worlds — as .mcworld.
+        # Bedrock has no level-type, but it does import worlds, as .mcworld.
         self._level_type_row.set_visible(not bedrock)
         self._choose_world_btn.set_tooltip_text(_("Choose world folder"))
         self._choose_world_archive_btn.set_tooltip_text(
@@ -874,14 +872,14 @@ class CreateServerDialog(Adw.Dialog):
         gamemodes = list(BEDROCK_GAMEMODES) if bedrock else list(GAMEMODES)
         self._set_world_default_options(difficulties, gamemodes)
 
-        # Java and Bedrock start from different default ports, so the suggestion follows
-        # whichever edition the new server will be.
+        # Java and Bedrock have different default ports, so the suggestion follows the new
+        # server's edition.
         self._refresh_port_defaults()
 
         self._apply_backup_mode()
 
     def _apply_backup_mode(self) -> None:
-        """A backup already carries its world, edition and loader, so those choices go away."""
+        """Hide the world, edition and loader choices when a backup is used, because the backup has its own."""
         using_backup = self._using_backup()
 
         self._world_group.set_visible(not using_backup)
@@ -934,11 +932,9 @@ class CreateServerDialog(Adw.Dialog):
 
                 GLib.idle_add(apply)
 
-            # A server bound for a Linux host needs the Linux zip, whichever kind of
-            # machine this app happens to be running on. A host that has never been
-            # connected to has to be connected to now to find that out -- off this
-            # thread, since it may mean a live round trip to the far machine. The
-            # picker is read here, on the main thread, and never inside the worker.
+            # A Linux host needs the Linux zip, whatever this app runs on. A host that was
+            # never reached has to be contacted now to find out its platform. That is an SSH
+            # round trip, so it runs on a worker. The picker is read here, on the main thread.
             host_id = self._selected_host_id()
 
             def worker() -> None:
@@ -1046,8 +1042,8 @@ class CreateServerDialog(Adw.Dialog):
         idx = self._java_version_row.get_selected()
         java_ver = COMMON_JAVA_VERSIONS[idx] if idx < len(COMMON_JAVA_VERSIONS) else 21
         if self._selected_host_id():
-            # What this computer has says nothing about the one that will run it, and
-            # the install puts a Java on that machine itself if it needs to.
+            # The Java on this computer says nothing about the host. The install puts one
+            # there if it is missing.
             self._java_version_row.set_subtitle(
                 _("Java {} is installed on that computer if it has none").format(java_ver)
             )
@@ -1060,10 +1056,10 @@ class CreateServerDialog(Adw.Dialog):
             self._java_version_row.set_subtitle(_("Java {} ✓ Available").format(java_ver))
         elif system_ver and system_ver >= java_ver:
             self._java_version_row.set_subtitle(
-                _("Java {} needed - system Java {} can be used").format(java_ver, system_ver)
+                _("Java {} needed. System Java {} can be used.").format(java_ver, system_ver)
             )
         else:
-            self._java_version_row.set_subtitle(_("Java {} needed - will be downloaded automatically").format(java_ver))
+            self._java_version_row.set_subtitle(_("Java {} needed. It is downloaded automatically.").format(java_ver))
 
     def _on_cancel_clicked(self, button):
         page = self._stack.get_visible_child_name()
@@ -1112,7 +1108,7 @@ class CreateServerDialog(Adw.Dialog):
             return
 
     def _world_archive_filters(self) -> Gio.ListStore:
-        """File filters for the world archive formats the chosen edition understands."""
+        """File filters for the world archive formats the chosen edition can import."""
         store = Gio.ListStore.new(Gtk.FileFilter)
 
         if self._is_bedrock():
@@ -1163,8 +1159,8 @@ class CreateServerDialog(Adw.Dialog):
         self._world_import_source_path = str(path)
         message_parts = [path.name]
 
-        # Only an unpacked Java world exposes its seed and type in a level.dat this app
-        # can read; Bedrock's format and packed archives keep them out of reach until import.
+        # Only an unpacked Java world has a level.dat this app can read the seed and type
+        # from. Bedrock worlds and packed archives cannot be read until they are imported.
         if not self._is_bedrock() and path.is_dir():
             from niksnaks_hosting.shared.utils.nbt_utils import get_world_info
 
@@ -1203,11 +1199,10 @@ class CreateServerDialog(Adw.Dialog):
         self._world_import_row.set_activatable_widget(self._choose_world_btn)
 
     def _apply_world_import_rule(self, remote: bool) -> None:
-        """A world comes off this disk, and only a server on this disk can take it.
+        """Allow a world import only for a server on this computer.
 
-        The import copies the folder in with shutil, which has no idea what a path on
-        another machine is. Left enabled, a world picked here would simply be dropped on
-        the way to the host without anybody being told.
+        The import copies the folder with shutil, which cannot write to a host. If the row
+        stayed enabled, the chosen world would be dropped without a message.
         """
         if remote and self._world_import_source_path:
             self._on_remove_world()
@@ -1248,15 +1243,14 @@ class CreateServerDialog(Adw.Dialog):
         self._validate()
 
     def _apply_backup_host_rule(self) -> None:
-        """A server made from a backup is made on this computer, so say so up front.
+        """Lock "Runs on" to this computer when the server is made from a backup.
 
-        create_server_from_backup reads the archive and writes the folder with plain
-        local file calls; there is no path that puts one on a host. Leaving "Runs on"
-        free would let the wizard promise a machine it then ignores.
+        create_server_from_backup reads the archive and writes the folder with local file
+        calls, so it cannot make a server on a host.
         """
         using = self._using_backup()
         if using and self._selected_host_id():
-            # Index 0 is always this computer -- all_hosts() lists it first.
+            # Index 0 is always this computer, because all_hosts() lists it first.
             self._host_row.set_selected(0)
         self._host_row.set_sensitive(not using)
         self._host_row.set_subtitle(
@@ -1288,8 +1282,8 @@ class CreateServerDialog(Adw.Dialog):
         if not raw_path:
             return
 
-        # The picker's own entries come from iterdir(), so compare resolved paths rather
-        # than however the file chooser happened to spell this one.
+        # The picker's own entries come from iterdir(), and the file chooser may spell the
+        # same path differently, so compare resolved paths.
         path = Path(raw_path)
         resolved = path.resolve()
         index = next((i for i, choice in enumerate(self._backup_choices) if choice[1].resolve() == resolved), None)
@@ -1321,17 +1315,17 @@ class CreateServerDialog(Adw.Dialog):
             self._cancel_btn.set_label(_("Back"))
             self._cancel_btn.set_sensitive(True)
             self._create_btn.set_label(_("Create"))
-            # A backup brings its own server files, so no version has to be resolved first.
+            # A backup has its own server files, so there is no version to look up.
             ready = bool(name) and (self._using_backup() or has_versions)
-            # Two servers on one port means the second one never starts, so creating on a
-            # taken port is refused rather than left to fail later.
+            # With two servers on one port the second never starts, so a taken port is refused
+            # here.
             self._create_btn.set_sensitive(ready and self._port_conflict() is None)
             return
 
         if page == "addhost":
-            # Back stays live during a probe -- a wrong address otherwise strands the
-            # user for the full 20s connect timeout. The generation counter is what
-            # makes leaving safe; the disabled Connect is what stops a second attempt.
+            # Back stays enabled while connecting, because a wrong address would otherwise
+            # block the user for the full 20 s timeout. The generation counter makes it safe
+            # to leave. Connect is disabled so a second attempt cannot start.
             self._cancel_btn.set_label(_("Back"))
             self._cancel_btn.set_sensitive(True)
             self._create_btn.set_label(_("Connect"))
@@ -1549,12 +1543,13 @@ class CreateServerDialog(Adw.Dialog):
             config.set_value("difficulty", difficulty)
             config.set_value("gamemode", gamemode)
             config.set_value("level-seed", seed)
-            # Bedrock listens on the chosen port for IPv4 and the next one up for IPv6.
+            # Bedrock listens on the chosen port for IPv4 and on the next one for IPv6.
             config.set_value("server-port", port)
             config.set_value("server-portv6", port + 1)
             config.save()
 
-            # After the config, so the world lands under the level-name the server will load.
+            # After the config, so the world is saved under the level-name the server will
+            # load.
             if world_import_source_path:
                 self._update_progress(0.93, _("Importing world..."), "")
                 success, msg = self._server_manager.import_world_folder(
@@ -1575,11 +1570,10 @@ class CreateServerDialog(Adw.Dialog):
     def _install_remote_bedrock_thread(
         self, name, option, ram_mb, seed, difficulty, gamemode, port, icon_source_path=""
     ):
-        """A Bedrock server on another machine: one zip, no Java, no loader.
+        """Install a Bedrock server on a host. This needs one zip, no Java and no loader.
 
-        The world import the local path offers is left out: it copies a folder off this
-        disk with shutil, which cannot write to the host. The icon can go, because the
-        manager writes it through the server's own folder wherever that folder is.
+        There is no world import, because shutil cannot write to the host. The icon does work,
+        because the manager writes it through the server's own folder object.
         """
         from niksnaks_hosting.shared.backend.config_manager import ConfigManager
         from niksnaks_hosting.shared.remote.hosts_manager import get_hosts_manager
@@ -1634,9 +1628,8 @@ class CreateServerDialog(Adw.Dialog):
                 progress=lambda f, text: self._update_progress(0.12 + f * 0.76, text, ""),
             )
         except Exception as e:
-            # add_server() above already registered this server; a failed install must
-            # not leave that record behind pointing at a folder with nothing usable in
-            # it, or the sidebar shows a server that can never actually start.
+            # add_server() above already registered this server. After a failed install that
+            # record has to go, or the sidebar shows a server that can never start.
             self._server_manager.delete_server(server_info.id)
             self._show_error(str(e))
             return
@@ -1651,7 +1644,7 @@ class CreateServerDialog(Adw.Dialog):
             config.set_value("difficulty", difficulty)
             config.set_value("gamemode", gamemode)
             config.set_value("level-seed", seed)
-            # Bedrock listens on the chosen port for IPv4 and the next one up for IPv6.
+            # Bedrock listens on the chosen port for IPv4 and on the next one for IPv6.
             config.set_value("server-port", port)
             config.set_value("server-portv6", port + 1)
             config.save()
@@ -1879,7 +1872,7 @@ class CreateServerDialog(Adw.Dialog):
         port,
         icon_source_path="",
     ):
-        """Build the server on the host: its runtime, its loader and its settings."""
+        """Install the server on the host: its Java, its loader and its settings."""
         from niksnaks_hosting.shared.backend.config_manager import ConfigManager
         from niksnaks_hosting.shared.remote.hosts_manager import get_hosts_manager
         from niksnaks_hosting.shared.remote.remote_install import install_remote_server
@@ -1902,8 +1895,8 @@ class CreateServerDialog(Adw.Dialog):
             self._show_error(detail)
             return
 
-        # Whatever it takes for a server to outlive this app on that machine: lingering
-        # for a systemd user session, a working Task Scheduler on Windows.
+        # What a server needs to keep running after the app closes: lingering for a systemd
+        # user session, or a working Task Scheduler on Windows.
         keeps_running, why_not = host.ops.ensure_service_manager(host)
         if not keeps_running:
             self._show_error(why_not)
@@ -1935,9 +1928,8 @@ class CreateServerDialog(Adw.Dialog):
                 progress=lambda f, text: self._update_progress(0.12 + f * 0.74, text, ""),
             )
         except Exception as e:
-            # add_server() above already registered this server; a failed install must
-            # not leave that record behind pointing at a folder with nothing usable in
-            # it, or the sidebar shows a server that can never actually start.
+            # add_server() above already registered this server. After a failed install that
+            # record has to go, or the sidebar shows a server that can never start.
             self._server_manager.delete_server(server_info.id)
             self._show_error(str(e))
             return
@@ -1967,7 +1959,7 @@ class CreateServerDialog(Adw.Dialog):
         self._show_success(server_info.id)
 
     def _apply_icon(self, server_id: str, icon_source_path: str) -> None:
-        """The manager writes it into the server's own folder, on whichever machine that is."""
+        """Set the picture. The manager writes it into the server's own folder, on whichever machine that is."""
         if not icon_source_path:
             return
         self._update_progress(0.96, _("Applying server icon..."), "")
@@ -2007,7 +1999,8 @@ class CreateServerDialog(Adw.Dialog):
                 if version.filename.lower() in installed:
                     continue
                 if host is not None:
-                    # The host pulls the jar itself; it never passes through this machine.
+                    # The host downloads the jar itself. It does not pass through this
+                    # computer.
                     host.fetch_url(version.download_url, str(mods_dir / version.filename))
                 else:
                     modrinth_client.download_to(version.download_url, mods_dir / version.filename)

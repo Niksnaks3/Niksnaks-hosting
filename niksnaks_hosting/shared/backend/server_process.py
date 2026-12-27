@@ -36,23 +36,21 @@ from niksnaks_hosting.shared.utils.subprocess_utils import hidden_subprocess_kwa
 
 LOG_HISTORY_LINES = 1000
 
-# How often the folder's inbox is checked for a command typed from somewhere else, and
-# how often an adopted server's log and process are looked at. Half a second is below
-# what a person notices and costs one stat of a small file.
+# How often the folder's inbox is checked for a command from another computer, and how often
+# an adopted server's log and process are checked. Each check costs one stat of a small file.
 INBOX_POLL_SECONDS = 0.5
 ADOPT_POLL_SECONDS = 2.0
 
-# How much of an existing console.log to show when picking up a server that was already
-# running. A server up for a week has a log nobody wants replayed in full.
+# How much of an existing console.log to show for a server that was already running. The log
+# of a server that has run for a week is too long to show in full.
 ADOPT_TAIL_BYTES = 64 * 1024
 
-# The names a Minecraft server process goes by. Bedrock is its own binary; Java Edition
-# is whatever JVM launched it, which is java on every platform and javaw on Windows.
+# The names a Minecraft server process can have. Bedrock is its own binary. Java Edition runs
+# in java on every platform, or in javaw on Windows.
 SERVER_PROCESS_NAMES = ("java", "bedrock_server")
 
-# One scan of the machine answers for every server, and the answer is held briefly: a
-# sweep asks about each server in turn, and walking every process once per server is the
-# same work repeated as many times as there are servers.
+# One scan of the machine answers for every server and is kept for a short time. A sweep asks
+# about each server in turn, and would otherwise walk every process once per server.
 PID_SCAN_CACHE_SECONDS = 3.0
 
 _pid_scan: tuple[float, dict[str, int]] = (0.0, {})
@@ -60,11 +58,11 @@ _pid_scan_lock = threading.Lock()
 
 
 def _legacy_console_encoding() -> str:
-    """The encoding a server that does not write UTF-8 uses: the system's code page.
+    """The encoding of a server that does not write UTF-8: the system's code page.
 
-    That is a Java server older than Java 18 on Windows, which writes the ANSI code page
-    (cp1252 and the like). Newer Java servers and Bedrock write UTF-8. locale.getencoding()
-    gives that code page even when Python itself runs in UTF-8 mode.
+    This is a Java server older than Java 18 on Windows, which writes the ANSI code page, such
+    as cp1252. Newer Java servers and Bedrock write UTF-8. locale.getencoding() returns that
+    code page even when Python itself runs in UTF-8 mode.
     """
     try:
         return codecs.lookup(locale.getencoding()).name
@@ -76,12 +74,12 @@ _LEGACY_CONSOLE_ENCODING = _legacy_console_encoding()
 
 
 def console_text(line: str) -> str:
-    """A line of server output as readable text, in whichever encoding the server wrote it.
+    """Decode a line of server output, in whichever encoding the server wrote it.
 
-    The pipe is read as UTF-8 with surrogateescape, so bytes that are not UTF-8 arrive as
-    lone surrogates. A strict read raised on them instead, which ended the reader thread:
-    the app then showed a running server as stopped, and nothing drained its output any
-    more. A line like that is read again in the system's code page.
+    The pipe is read as UTF-8 with surrogateescape, so bytes that are not UTF-8 arrive as lone
+    surrogates. Such a line is decoded again with the system's code page. A strict read raised
+    an error, which ended the reader thread. The app then showed a running server as stopped,
+    and nothing read its output any more.
     """
     if line.isascii():
         return line
@@ -93,12 +91,11 @@ def console_text(line: str) -> str:
 
 
 def running_server_pids(fresh: bool = False) -> dict[str, int]:
-    """Which folders on this machine have a Minecraft server running in them.
+    """The folders on this machine that have a Minecraft server running in them.
 
-    Keyed by the folder's real path, so a server started by anything at all -- another
-    copy of this app, or a systemd unit a copy on another computer wrote -- is found.
-    The working directory is what is matched on, because the folder is the thing that
-    must not be opened twice and the command line is not something this app controls.
+    The key is the folder's real path, so it does not matter who started the server. That can
+    be another copy of this app, or a systemd unit written from another computer. The match is
+    on the working directory, because the command line of such a process can be anything.
     """
     global _pid_scan
     with _pid_scan_lock:
@@ -121,7 +118,7 @@ def running_server_pids(fresh: bool = False) -> dict[str, int]:
             if cwd:
                 found.setdefault(os.path.realpath(cwd), process.pid)
         except Exception:
-            # A process that went away mid-scan, or one this account may not look at.
+            # The process ended during the scan, or this account may not look at it.
             continue
 
     with _pid_scan_lock:
@@ -130,11 +127,10 @@ def running_server_pids(fresh: bool = False) -> dict[str, int]:
 
 
 def forget_running_server_pids() -> None:
-    """Drop the memoised scan, so the next question is answered by looking again.
+    """Drop the cached scan, so the next question scans again.
 
-    Called when this app has just changed what is running. A scan taken a moment before
-    a server was launched is not merely stale, it is the one answer that would have the
-    app conclude the server it just started is not there.
+    Called when this app has just changed what is running. A scan from before a launch would
+    say that the server it just started does not exist.
     """
     global _pid_scan
     with _pid_scan_lock:
@@ -142,7 +138,7 @@ def forget_running_server_pids() -> None:
 
 
 def server_pid_in(server_dir: Path | str, fresh: bool = False) -> int:
-    """The pid of a server running out of *server_dir*, or 0 if the folder is free."""
+    """The pid of a server running in *server_dir*, or 0 if there is none."""
     try:
         root = os.path.realpath(str(server_dir))
     except OSError:
@@ -151,20 +147,19 @@ def server_pid_in(server_dir: Path | str, fresh: bool = False) -> int:
 
 
 def console_has_reader(inbox: Path) -> bool:
-    """Whether something is holding this folder's inbox open, waiting to be typed into.
+    """Whether something has this folder's inbox open for reading.
 
-    A unit written onto this machine from another computer keeps console.in open as the
-    server's stdin for as long as the server runs. Opening a FIFO for writing succeeds
-    only while somebody is reading it, and fails at once with ENXIO otherwise, so this
-    is a direct answer to "is that server up", asked of the folder rather than of the
-    process table -- which matters because this app usually cannot see that process at
-    all. Under Flatpak it runs in a process namespace of its own, where a server systemd
-    started is not merely hidden but absent.
+    A unit written here from another computer keeps console.in open as the server's stdin
+    while the server runs. Opening a FIFO for writing works only while something reads it, and
+    otherwise fails at once with ENXIO. So this says whether the server is up.
+
+    The process table cannot say that under Flatpak. The sandbox has its own process
+    namespace, in which a server started by systemd does not appear.
     """
     try:
         if not inbox.is_fifo():
-            # A plain file is the inbox of a server some copy of this app is running as
-            # a child process; opening it says nothing about whether anyone is reading.
+            # A plain file is the inbox of a server that a copy of this app runs as a child
+            # process. Opening it does not say whether anyone reads it.
             return False
         handle = os.open(str(inbox), os.O_WRONLY | os.O_NONBLOCK)
     except OSError:
@@ -174,15 +169,12 @@ def console_has_reader(inbox: Path) -> bool:
 
 
 def console_is_live(server_dir: Path) -> str:
-    """What is running a server in this folder that this app cannot see, if anything.
+    """What runs a server in this folder that this app cannot see, or an empty string.
 
-    Returns a phrase naming it, for the console to say, or an empty string. Three things
-    leave evidence in the folder. A unit started from another computer holds the inbox
-    open, which console_has_reader asks about directly; a Scheduled Task started the same
-    way onto a Windows machine leaves a live launcher pid instead. Another copy of this
-    app running the server as its own child leaves the owner marker -- that one is a
-    claim rather than a measurement, so it is only believed once the two direct answers
-    have come up empty.
+    Returns a phrase for the console. There are three signs in the folder. A unit started from
+    another computer holds the inbox open, which console_has_reader checks. A Scheduled Task
+    on Windows leaves the pid of a live launcher. Another copy of this app leaves its owner
+    marker, which can be out of date, so it is checked last.
     """
     try:
         inbox = server_dir / CONSOLE_IN_FILE
@@ -201,13 +193,12 @@ def console_is_live(server_dir: Path) -> str:
 
 
 def launcher_is_watching(server_dir: Path) -> bool:
-    """Whether a Windows launcher in this folder is forwarding the inbox to the server.
+    """Whether a Windows launcher in this folder passes the inbox on to the server.
 
-    Windows has no FIFO, so console_has_reader has nothing to ask. What a server started
-    on a Windows machine from another computer does have is the launcher its Scheduled
-    Task runs: it watches console.in for as long as the server is up and records its own
-    pid in the folder while it does. That pid being alive is the same answer the FIFO
-    gives on Linux -- a line put in the inbox will reach the server.
+    Windows has no FIFO, so console_has_reader does not work there. A server started from
+    another computer runs under the launcher of its Scheduled Task. The launcher watches
+    console.in and writes its own pid in the folder while the server is up. If that pid is
+    alive, a line in the inbox reaches the server.
     """
     try:
         record = (server_dir / LAUNCHER_PID_FILE).read_text(errors="replace").split()
@@ -223,12 +214,11 @@ def launcher_is_watching(server_dir: Path) -> bool:
 
 
 def pid_alive(pid: int | None) -> bool:
-    """Whether a process is still doing anything.
+    """Whether a process is still running. A zombie counts as ended.
 
-    A zombie is deliberately not alive. A server started by another copy of this app is
-    that app's child, and it stays in the process table as a zombie until that app
-    reaps it -- so pid_exists() alone would have a server that has finished saving and
-    exited still read as running, which is exactly the answer a stop is waiting on.
+    A server started by another copy of this app is that app's child, and stays in the process
+    table as a zombie until that app reaps it. pid_exists() alone would then say that a server
+    that has saved and exited is still running, and a stop would keep waiting.
     """
     if not pid:
         return False
@@ -237,9 +227,9 @@ def pid_alive(pid: int | None) -> bool:
 
         return psutil.Process(int(pid)).status() != psutil.STATUS_ZOMBIE
     except Exception:
-        # NoSuchProcess is the common case and means gone; anything else -- a process
-        # belonging to another account, say -- is not evidence either way, and the
-        # caller only ever asks about one it has already seen.
+        # Usually NoSuchProcess, which means it ended. Any other error, such as a process of
+        # another account, says nothing either way. The caller only asks about a process it
+        # has already seen.
         return False
 
 
@@ -253,9 +243,8 @@ def kill_pid(pid: int | None) -> None:
     except Exception:
         pass
 
-# How long a server gets to write its world out before we stop being polite. A vanilla
-# world saves in a second or two; a big modded one with a few hundred loaded chunks can
-# spend the better part of a minute in "Saving chunks for level".
+# How long a server gets to save its world before it is killed. A vanilla world takes a second
+# or two. A big modded one with a few hundred loaded chunks can take most of a minute.
 STOP_GRACE_SECONDS = 120.0
 
 class ServerProcess(EventEmitter):
@@ -276,8 +265,8 @@ class ServerProcess(EventEmitter):
         self.java_path = java_path
         self._java_path_provider = java_path_provider
         self._java_installer = java_installer
-        # Identifies the Java download a start is waiting for. A stop clears it, so the
-        # server does not come up once the download is done.
+        # Identifies the Java download that a start is waiting for. A stop clears it, so the
+        # server does not start once the download is done.
         self._java_download: object | None = None
         self._start_lock = threading.RLock()
         self.ram_mb = ram_mb
@@ -291,22 +280,21 @@ class ServerProcess(EventEmitter):
         self._stdout_thread: threading.Thread | None = None
         self._pid: int | None = None
         self._memory_limit_job = None
-        # Bounded by the deque itself: dropping the oldest line is then O(1) rather than
-        # shifting a thousand entries on every line the server prints.
+        # The deque itself has the limit, so dropping the oldest line is O(1). A list would
+        # shift a thousand entries for every line.
         self.log_history: deque[str] = deque(maxlen=LOG_HISTORY_LINES)
-        # This run's transcript in the server's own folder, so anything that can see the
-        # folder -- including this app running on another computer -- can read along.
+        # The output of this run, in the server's own folder. A copy of this app on another
+        # computer can read it there.
         self._console_log = None
         self._console_lock = threading.Lock()
         self._console_share_open = False
-        # Set when the running server was found rather than started here: another copy
-        # of this app, or a unit a copy on another computer wrote. There is no pipe to
-        # it, so its console and its stop both go through the folder instead.
+        # Set when the server was already running and not started here. There is no pipe to
+        # it, so its console and its stop go through files in the folder.
         self._adopted = False
         self._adopt_stop = threading.Event()
-        # Adoption is asked for from more than one thread -- when the process is first
-        # built, and by every state sweep while it still looks stopped. Two that got
-        # through at once would leave two log followers on one server.
+        # Adoption can be started by the thread that builds the process and by every state
+        # sweep while the server looks stopped. Without a lock, one server could get two log
+        # followers.
         self._adopt_lock = threading.Lock()
 
     @property
@@ -323,13 +311,15 @@ class ServerProcess(EventEmitter):
             self.emit_on_main_thread("status-changed", value)
 
     def _ensure_server_properties(self) -> None:
-        """Put the settings this app counts on into server.properties before the server reads it.
+        """Write the settings this app relies on into server.properties before the server reads
+        it.
 
-        Bedrock has to run on transport=nethernet. Java gets the keys whose Minecraft
-        default is not the app's written out when the file lacks them: the server would
-        fill them in itself, and for white-list that has been "on" since 26.3, while the
-        Connect tab -- reading a missing key as off -- went on saying the server was open.
-        Never in the way of starting: a file that cannot be read is left for the server.
+        Bedrock has to run with transport=nethernet. For Java, the keys whose Minecraft
+        default differs from the app's are added when the file lacks them. Otherwise the
+        server fills them in itself. Since 26.3 it sets white-list to "on", while the Connect
+        tab read a missing key as off and showed the server as open.
+
+        This never blocks a start. A file that cannot be read is left to the server.
         """
         try:
             if self.is_bedrock:
@@ -362,11 +352,11 @@ class ServerProcess(EventEmitter):
 
     @property
     def is_active(self) -> bool:
-        """Whether the server's process may still be up: starting, running, or stopping.
+        """Whether the server's process may still be up: starting, running or stopping.
 
-        is_running turns false as soon as a stop is asked for, but the server goes on
-        writing its world for as long as that takes. Anything that touches the server's
-        files, or that would leave the server behind, has to ask this instead.
+        is_running turns false as soon as a stop is requested, but the server keeps writing
+        its world until it exits. Code that changes the server's files, or that would leave
+        the server behind, has to check this property.
         """
         return self._status in (ServerStatus.STARTING, ServerStatus.RUNNING, ServerStatus.STOPPING)
 
@@ -376,17 +366,16 @@ class ServerProcess(EventEmitter):
 
     @property
     def is_remote(self) -> bool:
-        """True when the process lives on another machine, so its pid means nothing here."""
+        """True when the process is on another machine, so its pid means nothing here."""
         return False
 
     @property
     def command_echoes_back(self) -> bool:
-        """Whether a command sent from here will come back in this server's output.
+        """Whether a command sent from here comes back in this server's output.
 
-        A command typed at the app that is actually running the server goes down a pipe
-        and is never seen again -- so the console view has to show it. One that goes
-        through the folder's inbox is read by that other app, which types it in and says
-        so in the console both apps are reading, and echoing it here as well would show
+        The app that runs the server sends commands through a pipe, which does not show them,
+        so the console view has to. A command that goes through the folder's inbox is typed in
+        by the other app, which also writes it to the shared console. An echo here would show
         it twice.
         """
         return self._adopted
@@ -456,12 +445,10 @@ class ServerProcess(EventEmitter):
             return True
 
     def _attach_if_running_elsewhere(self) -> bool:
-        # Two JVMs on one world directory corrupt it, and this folder is not
-        # necessarily driven from here alone: another copy of this app, or a unit that
-        # a copy on another computer wrote onto this machine, may already be running
-        # it. Attaching to that is the only answer that does not damage the world.
-        # The folder is asked as well as the process table, because a server started
-        # through a unit is invisible to this app when it runs inside a sandbox.
+        # Two JVMs on one world folder corrupt it. Another copy of this app, or a unit written
+        # from another computer, may already run a server in this folder. In that case attach
+        # to it. The folder is checked as well as the process table, because a sandboxed app
+        # cannot see a server that a unit started.
         if not server_pid_in(self.server_dir, fresh=True) and not console_is_live(self.server_dir):
             return False
         if self._status == ServerStatus.STARTING:
@@ -483,7 +470,7 @@ class ServerProcess(EventEmitter):
 
             env = BedrockManager().launch_env(self.server_dir)
 
-            # Bedrock has no -Xmx, so the ceiling comes from the OS instead.
+            # Bedrock has no -Xmx, so the operating system enforces the limit.
             cmd = memory_limit.wrap_command(cmd, self.ram_mb)
             start_message = (
                 f"[Niksnaks-Hosting] Starting {get_edition_display_name(self.edition)} server "
@@ -526,9 +513,9 @@ class ServerProcess(EventEmitter):
                 "stderr": subprocess.STDOUT,
                 "cwd": str(self.server_dir),
                 "text": True,
-                # Not the locale's encoding, which is cp1252 on Windows: the server's own
-                # console reader takes UTF-8, and Bedrock and Java 18+ write it. Bytes
-                # that are not UTF-8 get through instead of raising; see console_text.
+                # Not the locale's encoding, which is cp1252 on Windows. The server's console
+                # reads UTF-8, and Bedrock and Java 18+ write it. Bytes that are not UTF-8 are
+                # passed on without an error. See console_text.
                 "encoding": "utf-8",
                 "errors": "surrogateescape",
                 "bufsize": 1,
@@ -570,8 +557,8 @@ class ServerProcess(EventEmitter):
 
         def _wait_stop():
             try:
-                # The same grace period every other stop gets. A big modded world can
-                # take most of a minute to save, and killing it partway loses chunks.
+                # The same wait as every other stop. A big modded world can take most of a
+                # minute to save, and killing it halfway loses chunks.
                 self._process.wait(timeout=STOP_GRACE_SECONDS)
             except subprocess.TimeoutExpired:
                 self._emit_output("[Niksnaks-Hosting] Server did not stop gracefully, killing...\n")
@@ -588,16 +575,14 @@ class ServerProcess(EventEmitter):
         timeout: float = STOP_GRACE_SECONDS,
         on_wait: Callable[[float], None] | None = None,
     ) -> bool:
-        """Stop the server and block until it has finished saving and exited.
+        """Stop the server and block until it has saved and exited.
 
-        stop() hands the waiting to a thread and returns immediately, which is right for
-        a button press and wrong for anything that has to happen *after* the world is on
-        disk -- taking a backup, or quitting the app. Call this from a worker thread, not
-        the main loop: it is allowed to take minutes.
+        stop() returns at once and waits on a thread. Use this one when something has to
+        happen *after* the world is on disk, such as a backup or quitting. It can take
+        minutes, so call it from a worker thread.
 
-        *on_wait* is called every half second with the seconds spent waiting so far, so a
-        caller can show that something is still happening. Returns False if the server had
-        to be killed because it ignored the stop command for *timeout* seconds.
+        *on_wait* gets the seconds waited so far, every half second. Returns False if the
+        server ignored the stop for *timeout* seconds and was killed.
         """
         if self._cancel_java_download():
             return True
@@ -612,13 +597,13 @@ class ServerProcess(EventEmitter):
             self.status = ServerStatus.STOPPING
             self._emit_output("[Niksnaks-Hosting] Saving world and stopping...\n")
 
-            # Bedrock has no save-all; its own stop flushes the world before it exits.
+            # Bedrock has no save-all. Its stop command saves the world before it exits.
             if not self.is_bedrock:
                 self.send_command("save-all flush")
             self.send_command("stop")
-        # Otherwise a stop is already under way, from the Stop button or a restart, and the
-        # server is still writing its world. Wait for that one as well: returning straight
-        # away would let quitting close on the server, and a backup start, mid-save.
+        # A stop is already in progress, from the Stop button or a restart, and the server is
+        # still writing its world. Wait for it. Returning now would let the app quit, or a
+        # backup start, during the save.
 
         started = time.monotonic()
         deadline = started + max(1.0, float(timeout))
@@ -648,9 +633,9 @@ class ServerProcess(EventEmitter):
             return
         if self._adopted:
             if not self._pid:
-                # Nothing to send a signal to: the process belongs to a unit outside
-                # this app's sandbox. Saying so and stopping it properly is better than
-                # a force stop that quietly does nothing and marks the server off.
+                # There is no process to signal, because it belongs to a unit outside this
+                # app's sandbox. Say so and stop it normally. A force stop would do nothing
+                # and still mark the server as off.
                 self._emit_output(
                     "[Niksnaks-Hosting] This server was started from another computer, "
                     "so there is no process here to force. Sending a normal stop.\n"
@@ -676,10 +661,8 @@ class ServerProcess(EventEmitter):
     def detach(self) -> None:
         """Let go of a server without stopping it.
 
-        Nothing to do for a server on this computer: forgetting one of these is not
-        something the app offers, and the process object is dropped along with the
-        record. Overridden for a server on another machine, where threads of ours are
-        following it over SSH and have to be told to stop looking.
+        A server on this computer needs nothing here. A server on another machine overrides
+        this, to end the threads that follow it over SSH.
         """
         return
 
@@ -701,7 +684,7 @@ class ServerProcess(EventEmitter):
             self._process.stdin.write(cmd + "\n")
             self._process.stdin.flush()
         except (OSError, ValueError):
-            # ValueError: the pipe was closed under us, or the text cannot be encoded.
+            # ValueError means the pipe was closed or the text cannot be encoded.
             pass
 
     def _read_output(self):
@@ -710,18 +693,16 @@ class ServerProcess(EventEmitter):
                 try:
                     self._handle_output_line(console_text(line))
                 except Exception:
-                    # One line this app cannot handle is no reason to stop reading.
-                    # Nothing else drains the pipe: once it is full, the server blocks
-                    # on its next write and hangs.
+                    # Keep reading after a line this app cannot handle. Nothing else empties
+                    # the pipe, and once it is full the server hangs on its next write.
                     pass
 
         except Exception:
             pass
         finally:
-            # Reaped here rather than left for whoever notices: the output ending means
-            # the process has gone, and an unreaped child stays in the process table
-            # looking for all the world like a server that is still running -- to this
-            # app's own scan, and to a copy of it on another computer.
+            # The output ended, so the process has too. Reap it now, because a zombie looks
+            # like a running server to this app's scan and to a copy of the app on another
+            # computer.
             try:
                 if self._process is not None:
                     self._process.wait(timeout=10)
@@ -753,11 +734,9 @@ class ServerProcess(EventEmitter):
         self.emit_on_main_thread("players-changed", self.player_count, self.max_players)
 
     # ------------------------------------------------------- the folder's console
-    # A server folder carries its own console: console.log is what the server has said
-    # this run, console.in is what anyone wants to say back. Keeping both on disk is
-    # what lets a copy of this app on another computer read the console of a server
-    # started here, and type into it -- the same two files a remote host's unit uses,
-    # so neither side has to know which of them started the server.
+    # A server folder has its own console. console.log is the output of this run, and
+    # console.in takes commands. The unit on a remote host uses the same two files, so a copy
+    # of this app on another computer can read and control a server started here.
 
     @property
     def _console_log_path(self) -> Path:
@@ -768,11 +747,11 @@ class ServerProcess(EventEmitter):
         return self.server_dir / CONSOLE_IN_FILE
 
     def _open_console_share(self) -> None:
-        """Start this run's transcript and open the folder's inbox for commands."""
+        """Start this run's log and create the folder's inbox for commands."""
         try:
             self.server_dir.mkdir(parents=True, exist_ok=True)
-            # Truncated per run, exactly as the remote unit does it, so a reader that
-            # attaches later sees this run rather than every run there has ever been.
+            # Emptied for every run, as the remote unit does, so a later reader only sees this
+            # run.
             self._console_log = self._console_log_path.open(
                 "w", encoding="utf-8", errors="replace", buffering=1
             )
@@ -781,8 +760,8 @@ class ServerProcess(EventEmitter):
 
         inbox = self._console_in_path
         try:
-            # A FIFO left behind by a unit that used to run this folder would block the
-            # plain open below forever, so whatever is there goes and a file replaces it.
+            # A FIFO left by a unit that used to run this folder would block the open() below
+            # forever. Remove whatever is there and make a plain file.
             inbox.unlink(missing_ok=True)
             inbox.touch()
         except OSError:
@@ -797,8 +776,8 @@ class ServerProcess(EventEmitter):
     def _close_console_share(self) -> None:
         self._adopt_stop.set()
         if not self._console_share_open:
-            # Never opened one, so there is nothing here that is ours to close or
-            # remove. An adopted server's files belong to whatever is running it.
+            # This object never opened the files, so it must not close or remove them. An
+            # adopted server's files belong to whatever runs it.
             return
         self._console_share_open = False
         with self._console_lock:
@@ -822,33 +801,33 @@ class ServerProcess(EventEmitter):
             try:
                 handle.write(text)
             except (OSError, ValueError):
-                # A full disk must not take the server down with it; the console on
-                # screen carries on, only the copy other computers read stops.
+                # A full disk must not stop the server. The console on screen keeps working,
+                # and only the file for other computers ends here.
                 self._console_log = None
 
     def _read_inbox(self) -> None:
-        """Type anything appended to console.in into the running server.
+        """Send every line added to console.in to the running server.
 
-        This is the far side of the same channel a remote host offers: another computer
-        appends a line to the file over SFTP, and it arrives on the server's stdin here.
+        Another computer appends the line to the file over SFTP, and this passes it on to the
+        server's stdin.
         """
         path = self._console_in_path
         offset = 0
         pending = ""
         last_claim = time.monotonic()
         while not self._adopt_stop.wait(INBOX_POLL_SECONDS):
-            # This thread is already awake on a timer, so keeping the folder's marker
-            # fresh rides along on it rather than costing a thread of its own.
+            # This thread already wakes up on a timer, so it refreshes the folder's marker as
+            # well.
             if time.monotonic() - last_claim >= HEARTBEAT_SECONDS:
                 last_claim = time.monotonic()
                 self._claim_folder()
             try:
                 size = path.stat().st_size
             except OSError:
-                # Somebody removed it, so nothing more can arrive through it.
+                # Somebody removed the file, so nothing more can arrive through it.
                 return
             if size < offset:
-                # A writer used > rather than >>; start again from the top.
+                # A writer used > and not >>. Read again from the start.
                 offset = 0
             if size == offset:
                 continue
@@ -860,30 +839,30 @@ class ServerProcess(EventEmitter):
                 continue
             offset += len(chunk)
             pending += chunk.decode("utf-8", errors="replace")
-            # Hold back a partial last line: an append caught mid-write is not a command.
+            # Keep a partial last line for the next round, because the writer is not finished
+            # with it.
             *lines, pending = pending.split("\n")
             for line in lines:
                 text = line.strip()
                 if not text:
                     continue
-                # Echoed so this computer's console shows what the other one typed,
-                # rather than only the server's answer to a command nobody here sent.
+                # Echoed, so this console also shows the command that the other computer sent.
                 self._emit_output(f"> {text}\n")
                 self.send_command(text)
 
     def _write_inbox(self, line: str) -> None:
-        """Hand a command to whatever is actually running the server in this folder.
+        """Send a command to whatever runs the server in this folder.
 
-        A unit written from another computer holds console.in open as the process's
-        stdin, so an append lands straight in the server's console. A copy of this app
-        running it as a child process is watching the same file and types it in.
+        A unit written from another computer holds console.in open as the process's stdin, so
+        an added line goes straight to the server. A copy of this app that runs it as a child
+        process watches the same file and types the line in.
         """
         path = self._console_in_path
         text = line.rstrip("\n") + "\n"
         try:
             if path.is_fifo():
-                # Nothing is draining a FIFO with no reader, and a blocking open would
-                # hang this thread for the rest of the run rather than fail.
+                # Nothing empties a FIFO without a reader, and a normal open would block this
+                # thread forever.
                 handle = os.open(str(path), os.O_WRONLY | os.O_NONBLOCK)
                 try:
                     os.write(handle, text.encode("utf-8"))
@@ -896,11 +875,11 @@ class ServerProcess(EventEmitter):
             self._emit_output(f"[Niksnaks-Hosting] Could not send the command: {e}\n")
 
     def _claim_folder(self) -> None:
-        """Say in the folder that this app is running the server and reading its inbox.
+        """Record in the folder that this app runs the server and reads its inbox.
 
-        Written where another computer can see it, because that is the only way one can
-        tell an inbox nobody is watching from one that has simply not been read yet --
-        and a stop sent into the first of those ends with a world being killed.
+        Other computers can read this. Without it they cannot tell an inbox that nobody reads
+        from one that has not been read yet. A stop sent to an inbox that nobody reads ends
+        with the server being killed.
         """
         try:
             from niksnaks_hosting.shared.remote.ownership import claim
@@ -918,24 +897,21 @@ class ServerProcess(EventEmitter):
             pass
 
     def _console_reaches_server(self) -> bool:
-        """Whether a line put in this folder's inbox would actually reach the server.
+        """Whether a line in this folder's inbox would reach the server.
 
-        Three ways it can. A systemd unit written onto this machine from another computer
-        holds the inbox open as the process's stdin, in which case it is a FIFO and an
-        append goes straight in. A Scheduled Task written onto a Windows machine the same
-        way runs a launcher that watches the file instead, and says so by keeping its pid
-        in the folder. Otherwise a copy of this app is running the server itself and
-        watching the file, which it says in the folder's owner marker.
+        There are three ways. A systemd unit written here from another computer holds the
+        inbox open as the process's stdin, and then it is a FIFO. A Scheduled Task on Windows
+        runs a launcher that watches the file and keeps its pid in the folder. Otherwise a
+        copy of this app runs the server and watches the file, which the owner marker says.
 
-        The last of those is the only one that goes stale, which is why it is asked last:
-        an app that was closed leaves its marker behind for a few minutes, and taking
-        that as an answer would have a stop wait out the whole grace period on a console
-        nobody was reading and then kill the world.
+        The marker is checked last, because it stays for a few minutes after an app closes.
+        Trusting an old one would make a stop wait the full time on a console that nobody
+        reads and then kill the server.
         """
         try:
             if self._console_in_path.is_fifo():
-                # A FIFO nobody is reading is one a stopped unit left behind, and a line
-                # written into it would not go anywhere.
+                # A FIFO without a reader is left from a stopped unit, and a line written to
+                # it goes nowhere.
                 return console_has_reader(self._console_in_path)
         except OSError:
             pass
@@ -950,12 +926,11 @@ class ServerProcess(EventEmitter):
 
     # ------------------------------------------------------------------- adoption
     def adopt_running_state(self) -> None:
-        """Pick up a server already running in this folder that this app did not start.
+        """Attach to a server in this folder that this app did not start.
 
-        One folder can be driven from more than one place: another copy of this app on
-        this machine, or a copy on another computer that started it here through a
-        systemd unit. The process is on this machine either way and its console is in
-        the folder, so there is no reason for this app to show it as switched off.
+        Another copy of this app on this machine can have started it, or a copy on another
+        computer through a systemd unit. The process runs on this machine and its console is
+        in the folder, so it can be shown and controlled here.
         """
         if not self._adopt_lock.acquire(blocking=False):
             return
@@ -970,10 +945,9 @@ class ServerProcess(EventEmitter):
         if self._process is not None and self._process.poll() is None:
             return
         pid = server_pid_in(self.server_dir)
-        # A server this app can see the process of, or one it can only see the traces
-        # of. The second is the ordinary case for a server started from another
-        # computer: the unit runs it outside this app's sandbox, so there is no process
-        # here to find and the folder is the only place the answer is written down.
+        # Either the process is visible, or only its traces in the folder are. The second is
+        # normal for a server started from another computer, because its unit runs outside
+        # this app's sandbox.
         runner = "" if pid else console_is_live(self.server_dir)
         if not pid and not runner:
             return
@@ -997,18 +971,18 @@ class ServerProcess(EventEmitter):
         threading.Thread(target=self._watch_adopted_server, daemon=True).start()
 
     def refresh_state(self) -> None:
-        """Ask this machine again whether something has started this server behind us.
+        """Check again whether something else has started this server.
 
-        A running server is already being watched. A stopped one has nothing watching
-        it, so without this a server started from another computer stays greyed out
-        here until the app is next opened.
+        A running server already has a thread that watches it. A stopped one does not, so
+        without this check a server started from another computer would show as off until the
+        app restarts.
         """
         if self._status != ServerStatus.STOPPED:
             return
         self.adopt_running_state()
 
     def _follow_console_log(self) -> None:
-        """Read the folder's transcript as it is written, for a server we did not start."""
+        """Follow the folder's log for a server this app did not start."""
         path = self._console_log_path
         try:
             offset = max(0, path.stat().st_size - ADOPT_TAIL_BYTES)
@@ -1020,8 +994,8 @@ class ServerProcess(EventEmitter):
             try:
                 size = path.stat().st_size
             except OSError:
-                # No transcript yet -- a Bedrock server started by an older build, say.
-                # Keep looking: the folder is shared, and one may appear at any time.
+                # There is no log yet, for example for a Bedrock server started by an older
+                # build. Keep checking, because it can appear at any time.
                 if self._adopt_stop.wait(INBOX_POLL_SECONDS):
                     return
                 continue
@@ -1037,8 +1011,7 @@ class ServerProcess(EventEmitter):
                 offset += len(chunk)
                 text = chunk.decode("utf-8", errors="replace")
                 if skip_partial:
-                    # Starting at a byte offset lands mid-line; that half line is not
-                    # worth showing as though the server had printed it.
+                    # A byte offset usually falls inside a line, so skip that half line.
                     skip_partial = False
                     _before, _sep, text = text.partition("\n")
                 pending += text
@@ -1053,7 +1026,7 @@ class ServerProcess(EventEmitter):
         self._emit_output(line)
 
     def _watch_adopted_server(self) -> None:
-        """Notice an adopted server going away; there is no process object to wait on."""
+        """Watch for an adopted server to end. There is no process object to wait on."""
         while not self._adopt_stop.wait(ADOPT_POLL_SECONDS):
             if not self._adopted_alive():
                 self._emit_output("[Niksnaks-Hosting] The server stopped.\n")
@@ -1061,24 +1034,24 @@ class ServerProcess(EventEmitter):
                 return
 
     def _adopted_alive(self) -> bool:
-        """Whether the server this app adopted is still up, however it was found."""
+        """Whether the adopted server is still up, however it was found."""
         if self._pid:
             return pid_alive(self._pid)
         return bool(console_is_live(self.server_dir))
 
     def _stop_adopted(self) -> None:
-        """Stop a server this app did not start, by typing into the folder's console."""
+        """Stop a server this app did not start, through the folder's console."""
         if not self._begin_adopted_stop():
             return
         threading.Thread(target=self._await_adopted_stop, daemon=True).start()
 
     def _begin_adopted_stop(self) -> bool:
-        """Check the stop can even be delivered, and say it is on its way. False if not."""
+        """Check that the stop can be delivered and announce it. Returns False if it cannot."""
         if not self._console_reaches_server():
             self._emit_output(
                 "[Niksnaks-Hosting] Nothing is listening to this server's console, so a "
                 "stop sent from here would not arrive. It was started by something that "
-                "does not read the server folder -- an older Niksnaks-Hosting, or a "
+                "does not read the server folder, such as an older Niksnaks-Hosting or a "
                 "script. Stop it where it was started, or use Force stop.\n"
             )
             return False
@@ -1094,9 +1067,8 @@ class ServerProcess(EventEmitter):
     ) -> bool:
         """Send the stop and block until the world is on disk. Runs on a worker thread.
 
-        Split out of _stop_adopted so that quitting, which has to know when the saving
-        has actually finished before it takes a backup, can wait on the same sequence a
-        button press fires and forgets.
+        Separate from _stop_adopted, because quitting has to wait for the save before it takes
+        a backup, while the Stop button does not wait.
         """
         pid = self._pid
         if not self.is_bedrock:
@@ -1116,9 +1088,8 @@ class ServerProcess(EventEmitter):
                 self._emit_output("[Niksnaks-Hosting] Server did not stop in time, killing...\n")
                 kill_pid(pid)
             else:
-                # Still up, and nothing here can force it. Saying so and putting the
-                # row back to running is the honest end: marking it stopped would be
-                # a lie, and leaving it stopping for good gives no way to try again.
+                # It is still up and this app cannot kill it. Say so and set the status back
+                # to running, so the user can try again.
                 self._emit_output(
                     "[Niksnaks-Hosting] The server has not stopped, and there is no "
                     "process here to force it. Stop it on the computer it was "
@@ -1135,15 +1106,14 @@ class ServerProcess(EventEmitter):
         timeout: float = STOP_GRACE_SECONDS,
         on_wait: Callable[[float], None] | None = None,
     ) -> bool:
-        """What closing the app does about a server running here that it did not start.
+        """What closing the app does with a server here that it did not start.
 
-        Which of two things depends on who is looking after it. A second copy of this
-        app *on this computer* will save and back the server up when its own window
-        closes, so this one leaves it alone. A server started from another computer over
-        SSH has nobody here watching it -- the app at the far end leaves it running on
-        purpose when it closes, because pulling a server down over a window closing on a
-        laptop is not something anybody asked for -- and the world is on this machine, so
-        this app is the last one that can write it out. That one is stopped and saved.
+        If a second copy of this app *on this computer* runs it, that copy saves and backs it
+        up when it closes, so this one leaves it alone.
+
+        If it was started from another computer over SSH, nobody here watches it, because that
+        app leaves it running when it closes. The world is on this machine, so this app stops
+        and saves it.
         """
         keeper = owner_on_this_machine(self.server_dir)
         if keeper is not None:
@@ -1156,7 +1126,7 @@ class ServerProcess(EventEmitter):
 
         self._emit_output(
             "[Niksnaks-Hosting] This server was started from another computer, but it "
-            "is running on this one -- saving and stopping it before closing.\n"
+            "is running on this one. Saving and stopping it before closing.\n"
         )
         if not self._begin_adopted_stop():
             return False

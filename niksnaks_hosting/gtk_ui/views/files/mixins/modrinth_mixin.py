@@ -756,7 +756,7 @@ class ModrinthMixin:
                         progress.update(
                             (index + share) / total_files,
                             detail=(
-                                _("{name} — {n} of {total}").format(name=name, n=index + 1, total=total_files)
+                                _("{name} · {n} of {total}").format(name=name, n=index + 1, total=total_files)
                                 if total_files > 1
                                 else name
                             ),
@@ -936,8 +936,8 @@ class ModrinthMixin:
             threading.Thread(target=install_pack_thread, daemon=True).start()
             return
 
-        # The bar only exists once downloading starts: the dependency prompt has to be
-        # able to come up on its own, and cancelling it must not leave a bar behind.
+        # The bar only opens once downloading starts. The dependency prompt comes first, and
+        # cancelling it must not leave a bar behind.
         progress_slot: list[ProgressDialog | None] = [None]
 
         def _finish_progress():
@@ -982,8 +982,9 @@ class ModrinthMixin:
                 GLib.idle_add(lambda m=str(e): ui_err(m))
 
         def start_download(deps_to_install: list, all_required_deps: list):
-            """Open the bar on the main thread, then go and download. Both ways through
-            the dependency prompt arrive here."""
+            """Open the bar on the main thread, then start the download. Both answers to the
+            dependency prompt end up here.
+            """
             progress_slot[0] = self._show_install_progress(hit.title, chosen.filename)
             threading.Thread(target=thread_fn, args=(deps_to_install, all_required_deps), daemon=True).start()
 

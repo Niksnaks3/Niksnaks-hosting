@@ -49,7 +49,7 @@ class WelcomeView(Gtk.Box):
         content.append(title)
 
         description = Gtk.Label(
-            label=_("Create and manage your Fabric Minecraft servers\nwith an easy-to-use interface.")
+            label=_("Create and manage Minecraft servers.")
         )
         description.set_justify(Gtk.Justification.CENTER)
         description.set_wrap(True)

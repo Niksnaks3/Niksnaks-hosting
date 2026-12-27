@@ -35,8 +35,8 @@ CONFIG_FILE = DATA_DIR / "servers.json"
 for d in [DATA_DIR, SERVERS_DIR, JRES_DIR, CACHE_DIR, TEMP_DIR]:
     d.mkdir(parents=True, exist_ok=True)
 
-# Under Flatpak /tmp is a RAM-backed tmpfs of about half the machine's memory, which a
-# modpack fills long before the disk does. Point child processes at the data folder too.
+# Under Flatpak, /tmp is in RAM and about half the machine's memory in size. A modpack can
+# fill that while the disk has plenty of room, so child processes use the data folder too.
 if sys.platform != "win32":
     os.environ["TMPDIR"] = str(TEMP_DIR)
 
@@ -66,18 +66,19 @@ def get_forge_installer_url(full_version: str) -> str:
 def get_forge_full_version(mc_version: str, build: str) -> str:
     return f"{mc_version}-{build}"
 
-# NeoForge publishes two artifacts. Everything from Minecraft 1.20.2 onward lives under
-# net/neoforged/neoforge, while 1.20.1 — the fork's starting point — kept Forge's old
-# net/neoforged/forge coordinates and its mc-prefixed version numbers.
+# NeoForge publishes two artifacts. Minecraft 1.20.2 and later are under
+# net/neoforged/neoforge. 1.20.1, the first version after the fork, kept Forge's
+# net/neoforged/forge coordinates and puts the Minecraft version in front of its version
+# numbers.
 NEOFORGE_MAVEN_BASE = "https://maven.neoforged.net/releases/net/neoforged/neoforge"
 NEOFORGE_VERSIONS_URL = f"{NEOFORGE_MAVEN_BASE}/maven-metadata.xml"
 NEOFORGE_LEGACY_MAVEN_BASE = "https://maven.neoforged.net/releases/net/neoforged/forge"
 NEOFORGE_LEGACY_VERSIONS_URL = f"{NEOFORGE_LEGACY_MAVEN_BASE}/maven-metadata.xml"
 NEOFORGE_LEGACY_MC_VERSION = "1.20.1"
 
-# A NeoForge version is the Minecraft version it targets with the build number tacked on:
-# 21.1.72 is 1.21.1, 26.2.0.66 is 26.2. Betas are ordinary releases for older Minecraft
-# versions and stay in the list; the alpha and snapshot builds target no released game.
+# A NeoForge version is the Minecraft version plus a build number. 21.1.72 is for 1.21.1 and
+# 26.2.0.66 is for 26.2. Betas are normal releases for older Minecraft versions and stay in
+# the list. Alpha and snapshot builds do not belong to a released version.
 _NEOFORGE_VERSION_RE = re.compile(r"^(?P<nums>\d+(?:\.\d+){2,3})(?:-beta)?$")
 
 def is_legacy_neoforge_version(version: str) -> bool:
@@ -90,7 +91,7 @@ def get_neoforge_installer_url(version: str) -> str:
     return f"{NEOFORGE_MAVEN_BASE}/{version}/neoforge-{version}-installer.jar"
 
 def neoforge_mc_version(version: str) -> str:
-    """The Minecraft version a NeoForge build targets, read out of its own version number."""
+    """The Minecraft version a NeoForge build is for, taken from its version number."""
     version = str(version or "").strip()
     if is_legacy_neoforge_version(version):
         return NEOFORGE_LEGACY_MC_VERSION
@@ -101,7 +102,7 @@ def neoforge_mc_version(version: str) -> str:
 
     parts = [int(part) for part in match.group("nums").split(".")]
     if len(parts) == 3:
-        # The 1.x era dropped the leading "1.", so 21.1.72 means Minecraft 1.21.1.
+        # Versions for Minecraft 1.x leave out the "1.", so 21.1.72 is for Minecraft 1.21.1.
         major, minor, patch = 1, parts[0], parts[1]
     else:
         major, minor, patch = parts[0], parts[1], parts[2]
@@ -120,8 +121,8 @@ LOADER_DISPLAY_NAMES = {
     LOADER_NEOFORGE: "NeoForge",
 }
 
-# Forge and NeoForge both ship a Java installer that writes an args file into libraries/
-# instead of a runnable jar. They share every install, launch and cleanup path.
+# Forge and NeoForge both have a Java installer that writes an args file into libraries/ and
+# no runnable jar. They share every install, launch and cleanup path.
 INSTALLER_LOADERS = frozenset({LOADER_FORGE, LOADER_NEOFORGE})
 
 def uses_installer(value: str | None) -> bool:
@@ -170,9 +171,8 @@ def get_bedrock_download_types() -> tuple[str, str]:
 def get_bedrock_download_types_for(platform: str) -> tuple[str, str]:
     """The download keys for a named platform, for machines other than this one.
 
-    The same reason get_adoptium_jre_url_for exists: a Windows desktop managing a Linux
-    box needs the Linux build, and the build this app happens to be running on is no
-    guide at all.
+    A server on a host needs the build for that host's platform, not for the one this app runs
+    on.
     """
     key = "win32" if platform == "windows" else "linux"
     return BEDROCK_DOWNLOAD_TYPES[key]
@@ -191,9 +191,8 @@ ADOPTIUM_ARCH_MAP = {
 def get_adoptium_jre_url_for(java_version: int, os_name: str, machine: str) -> tuple[str, str]:
     """The runtime for a named platform, for machines other than this one.
 
-    A server on another host needs that host's build, which is rarely the same as the
-    one this app is running on: a Windows desktop managing a Linux box, or an x86
-    laptop managing an ARM board.
+    A server on a host needs the build for that host, for example Linux from a Windows
+    desktop, or ARM from an x86 laptop.
     """
     arch = ADOPTIUM_ARCH_MAP.get(machine, "x64")
     archive_type = "zip" if os_name == "windows" else "tar.gz"
@@ -256,33 +255,31 @@ def get_required_java_version(mc_version: str) -> int:
 
     return DEFAULT_JAVA_VERSION
 
-# A server folder carries its own console, so any copy of this app that can see the
-# folder can read what the server is saying and type back to it -- whichever machine
-# started it, and whichever copy of the app. console.log is the transcript of the run;
-# console.in is the inbox commands are appended to. On a Linux host running a server
-# through our own systemd unit console.in is a FIFO held open as the process's stdin,
-# which a plain append writes into just the same, so writers never have to know which.
+# A server folder has its own console, so every copy of this app that can see the folder can
+# read the output and send commands. console.log is the output of this run, and commands are
+# appended to console.in. On a Linux host with our systemd unit, console.in is a FIFO that is
+# open as the process's stdin. Appending works the same way, so writers do not need to know
+# which it is.
 CONSOLE_LOG_FILE = "console.log"
 CONSOLE_IN_FILE = "console.in"
 
-# Windows has no FIFO, so a server a Scheduled Task runs there is started by a launcher
-# script that watches console.in and types what appears into the process. This file is
-# what that launcher writes while it is doing so -- the wrapper's pid, the server's, and
-# the server's image name -- and it removes it on the way out. Its wrapper being alive is
-# how any copy of this app tells an inbox that is being read from one that is not.
+# Windows has no FIFO, so a Scheduled Task starts the server through a launcher script that
+# watches console.in and passes new lines on. The launcher writes this file with its own pid,
+# the server's pid and the server's image name, and removes it when it ends. If the launcher's
+# pid is alive, the inbox is being read.
 LAUNCHER_PID_FILE = "niksnaks.pid"
 
-# A server folder holds two pictures: icon.png, the app's own copy that the sidebar
-# draws, and server-icon.png, the one Minecraft shows in the multiplayer list. Both are
-# written from the picture the user picks, so a modpack is not free to paint over them.
+# A server folder has two pictures. icon.png is the app's own copy for the sidebar, and
+# server-icon.png is the one Minecraft shows in the multiplayer list. Both are written from
+# the picture the user picks, so that a modpack does not replace it.
 USER_ICON_FILE = "icon.png"
 MINECRAFT_ICON_FILE = "server-icon.png"
 ICON_FILES = frozenset({USER_ICON_FILE, MINECRAFT_ICON_FILE})
 
 def has_user_server_icon(server_dir: Path | str) -> bool:
-    # Only the icon picker and the create dialog write icon.png, and no modpack is
-    # allowed to, so the file being there means the user picked a picture. The folder is
-    # asked as it was handed over, since a server's may well be on another computer.
+    # Only the icon picker and the create dialog write icon.png, so if the file exists, the
+    # user picked a picture. Use the folder object as it was passed in, because it may be on
+    # another computer.
     root = server_dir if hasattr(server_dir, "is_file") else Path(server_dir)
     try:
         return (root / USER_ICON_FILE).is_file()
@@ -290,16 +287,16 @@ def has_user_server_icon(server_dir: Path | str) -> bool:
         return False
 
 def is_pack_protected_icon(server_dir: Path | str, target: Path) -> bool:
-    # icon.png is the app's alone. A pack may still give a server its picture through
-    # server-icon.png, but only while the user has not chosen one of their own.
+    # Only the app writes icon.png. A pack may set server-icon.png, but only while the user
+    # has not chosen a picture.
     leaf = target.name.lower()
     if leaf not in ICON_FILES or target.parent.resolve() != Path(server_dir).resolve():
         return False
     return leaf != MINECRAFT_ICON_FILE or has_user_server_icon(server_dir)
 
-# Only one server can listen on a port at a time, so hosting several side by side means
-# giving each its own. Java Edition binds a single TCP port; Bedrock binds server-port for
-# IPv4 and server-portv6 right after it, so Bedrock ports move in pairs.
+# Only one server can listen on a port, so every server gets its own. Java Edition uses one
+# TCP port. Bedrock uses server-port for IPv4 and server-portv6 for IPv6, the next port up, so
+# Bedrock ports go in pairs.
 DEFAULT_SERVER_PORT = 25565
 MIN_SERVER_PORT = 1024
 MAX_SERVER_PORT = 65535
@@ -308,7 +305,7 @@ def default_port_for_edition(edition: str | None) -> int:
     return BEDROCK_DEFAULT_PORT if is_bedrock(edition) else DEFAULT_SERVER_PORT
 
 def ports_bound_by(port: int, edition: str | None) -> set[int]:
-    """Every port a server on *port* occupies once it starts."""
+    """Every port a server on *port* uses once it starts."""
     return {port, port + 1} if is_bedrock(edition) else {port}
 
 DEFAULT_SERVER_PROPERTIES = {
@@ -334,10 +331,10 @@ DEFAULT_SERVER_PROPERTIES = {
     "enable-query": "false",
 }
 
-# Written into a Java server's server.properties before it starts, but only when the file
-# does not have the key yet: a value already there is the user's. Minecraft fills a missing
-# key in with its own default, and since 26.3 its default for white-list is true -- so a new
-# server came up whitelisted, shutting everybody out, without anyone having switched it on.
+# Written into a Java server's server.properties before it starts, but only for keys the file
+# does not have, because an existing value is the user's. Minecraft fills in missing keys with
+# its own defaults. Since 26.3 that default is true for white-list, so a new server kept
+# everybody out although nobody had turned the whitelist on.
 JAVA_MISSING_PROPERTY_DEFAULTS = {
     "white-list": DEFAULT_SERVER_PROPERTIES["white-list"],
 }
@@ -346,9 +343,9 @@ DIFFICULTIES = ["peaceful", "easy", "normal", "hard"]
 
 GAMEMODES = ["survival", "creative", "adventure", "spectator"]
 
-# Bedrock Dedicated Server ships its own server.properties; these are the values
-# Niksnaks-Hosting sets on a fresh install. Key names and accepted values differ
-# from Java Edition (no eula.txt, no level-type, UDP port 19132).
+# Bedrock Dedicated Server has its own server.properties. These are the values the app sets on
+# a fresh install. Key names and accepted values differ from Java Edition: no eula.txt, no
+# level-type, and UDP port 19132.
 BEDROCK_DEFAULT_SERVER_PROPERTIES = {
     "server-name": "a Niksnaks-Hosting server",
     "gamemode": "survival",

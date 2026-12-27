@@ -24,7 +24,7 @@ PROGRESS_DONE = 2
 PROGRESS_FAILED = 3
 WINDOWS_FIRST_CHECK_SECONDS = 10
 WINDOWS_CHECK_INTERVAL_SECONDS = 6 * 60 * 60
-# Later than Windows: the portal's monitor gets the first chance to offer the update.
+# Later than on Windows, so the portal's monitor can offer the update first.
 FLATPAK_FIRST_CHECK_SECONDS = 60
 FLATPAK_CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 
@@ -39,7 +39,7 @@ class AppUpdater:
         self._bus = None
         self._monitor_token = f"niksnaks_hosting_{uuid.uuid4().hex}"
         self._monitor_path = ""
-        # Set once an Update button is on screen for Flatpak, whichever check put it there.
+        # Set once an Update button is on screen for Flatpak, whichever check showed it.
         self._flatpak_offer_shown = False
 
     def start(self) -> None:
@@ -269,7 +269,8 @@ class AppUpdater:
         if self._busy:
             return
         if not self._monitor_path:
-            # No update monitor from the portal: the software centre can still update it.
+            # The portal offers no update monitor. The software centre can still update the
+            # app.
             self._open_software_center()
             return
         self._busy = True
@@ -311,8 +312,8 @@ class AppUpdater:
         self._show(_("Update installed"), _("Restart"), self._restart)
 
     def _explain_empty_update(self) -> None:
-        # Empty means that a software centre already installed the new version, or that
-        # the Flatpak repo is unreachable or does not have it yet.
+        # Empty when a software centre already installed the new version, or when the Flatpak
+        # repo cannot be reached or does not have it yet.
         def worker() -> None:
             try:
                 installed = update_manager.is_newer_flatpak_installed()
@@ -330,8 +331,8 @@ class AppUpdater:
         threading.Thread(target=worker, daemon=True).start()
 
     def _flatpak_update_failed(self) -> None:
-        # The portal refuses some installs, such as a bundle a software centre put in the
-        # system installation; the software centre itself can update those.
+        # The portal refuses some installs, such as a bundle that a software centre put in the
+        # system installation. The software centre itself can update those.
         self._busy = False
         self._hide()
         self._open_software_center()

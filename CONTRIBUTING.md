@@ -3,7 +3,7 @@
 ## How to contribute
 
 1. Create a branch for your changes.
-2. Make your changes, keep them focused on one thing.
+2. Make your changes and keep them to one subject.
 3. Run `ruff check .` and `python -m unittest`.
 4. Submit your patch for review.
 
@@ -13,7 +13,7 @@ Niksnaks-Hosting uses Python's standard `gettext` for i18n. Strings are marked w
 
 ### Adding or updating a translation
 
-1. Generate/update the `.pot` template:
+1. Create or update the `.pot` template:
    ```bash
    xgettext --from-code=UTF-8 --language=Python --keyword=_ \
      --output=po/niksnaks-hosting.pot --package-name=niksnaks-hosting \

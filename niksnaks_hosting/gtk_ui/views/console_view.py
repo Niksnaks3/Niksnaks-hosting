@@ -8,10 +8,9 @@ from gi.repository import GLib, Gtk, Pango
 
 from niksnaks_hosting.shared.backend.server_process import ServerProcess
 
-# A busy server prints for as long as it runs, and a Gtk.TextBuffer holding a whole
-# day of output makes the console — and every frame the window draws — slow. Keep the
-# most recent MAX_SCROLLBACK_LINES, and only trim once TRIM_SLACK lines have piled up
-# past that, so a delete costs one pass per thousand lines instead of one per line.
+# A Gtk.TextBuffer with a whole day of output slows down the console and every frame the
+# window draws. Keep the most recent MAX_SCROLLBACK_LINES. Trim only once TRIM_SLACK more
+# lines have arrived, so there is one delete per thousand lines and not one per line.
 MAX_SCROLLBACK_LINES = 5000
 TRIM_SLACK_LINES = 1000
 
@@ -90,10 +89,9 @@ class ConsoleView(Gtk.Box):
 
         self._process = process
         if process:
-            # Whatever the server has already said, before this view existed. A server
-            # on another computer has usually been running a while by the time anyone
-            # clicks on it -- its console is picked up from the folder at startup -- and
-            # without this the tab sits empty until the server happens to print again.
+            # Show what the server printed before this view existed. A server on another
+            # computer has often been running for a while, and the console would otherwise
+            # stay empty until it prints again.
             history = "".join(process.log_history)
             if history:
                 self.append_text(history)
@@ -105,9 +103,9 @@ class ConsoleView(Gtk.Box):
         self._lines_since_trim = 0
 
     def append_text(self, text: str):
-        # A modded server starting up prints hundreds of lines a second, and a
-        # buffer insert per line makes the text view do layout work per line. Lines
-        # queue here and land in the buffer once per main-loop cycle instead.
+        # A modded server prints hundreds of lines a second while starting, and every insert
+        # makes the text view redo its layout. Lines are queued here and inserted once per
+        # main-loop cycle.
         self._pending_lines.append(text)
         if not self._flush_scheduled:
             self._flush_scheduled = True
@@ -131,8 +129,8 @@ class ConsoleView(Gtk.Box):
             return False
 
         end_iter = self._buffer.get_end_iter()
-        # Runs of lines that would color the same go in as one insert. Each insert
-        # revalidates the iter to the end of what it wrote, so it can be reused.
+        # Lines with the same colour are inserted together. Each insert moves the iter to the
+        # end of what it wrote, so it can be reused.
         for tag, lines in groupby(pending, key=self._tag_for):
             chunk = "".join(lines)
             if tag:
@@ -142,17 +140,17 @@ class ConsoleView(Gtk.Box):
 
         self._trim_scrollback(sum(max(1, line.count("\n")) for line in pending))
 
-        # A server can emit a burst of lines in one go; one scroll after the burst puts
-        # the view in the same place as one scroll per line, for a fraction of the work.
+        # After a burst of lines, one scroll gives the same position as one scroll per line,
+        # with less work.
         if self._auto_scroll and not self._scroll_pending:
             self._scroll_pending = True
             GLib.idle_add(self._scroll_to_bottom)
         return False
 
     def _trim_scrollback(self, appended_lines: int):
-        # Asking the buffer for its line count is the only cost on the common path, so do
-        # it once per slack window. Count the newlines actually added rather than the
-        # calls, so a chunk carrying many lines still moves the window along.
+        # Asking the buffer for its line count is the only cost here, so do it once per
+        # TRIM_SLACK lines. Count newlines and not calls, because one chunk can hold many
+        # lines.
         self._lines_since_trim += appended_lines
         if self._lines_since_trim < TRIM_SLACK_LINES:
             return
@@ -188,9 +186,9 @@ class ConsoleView(Gtk.Box):
             return
 
         if self._process:
-            # Not echoed when the server is being run by another copy of this app: that
-            # copy types the command in and says so in the console both are reading, so
-            # echoing here too would show it twice a second apart.
+            # Not echoed when another copy of this app runs the server. That copy types the
+            # command in and writes it to the shared console, so an echo here would show it
+            # twice.
             if not getattr(self._process, "command_echoes_back", False):
                 self.append_text(f"> {text}\n")
             self._process.send_command(text)

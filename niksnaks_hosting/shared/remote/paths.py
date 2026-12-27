@@ -10,17 +10,15 @@ if TYPE_CHECKING:
 
 
 class RemotePath:
-    """A path on another machine, shaped like pathlib.Path so callers need not care.
+    """A path on another machine, with the same methods as pathlib.Path.
 
-    Only the slice of the Path API this app actually uses is here. Everything that
-    touches the filesystem goes through the SFTP connection the path carries; the
-    name-only parts are PurePosixPath's, because a remote host is always POSIX even
-    when the app is driving it from Windows.
+    Only the methods this app uses are here. Those that touch the filesystem use the SFTP
+    connection the path holds. The ones that only work on the name come from PurePosixPath,
+    because SFTP paths are POSIX on every host.
 
-    There is deliberately no __fspath__. Handing one of these to open(), shutil or
-    zipfile would otherwise silently read and write the *local* disk at the same
-    path, which is the worst possible failure: quiet, and wrong. Without it those
-    calls raise TypeError and name the line that has to be ported instead.
+    There is no __fspath__ on purpose. With it, open(), shutil or zipfile would read and write
+    the *local* disk at the same path without an error. Without it they raise TypeError, which
+    points at the line that has to change.
     """
 
     __slots__ = ("_fs", "_pure")
@@ -28,8 +26,8 @@ class RemotePath:
     def __init__(self, fs: SftpFs, path: str | PurePosixPath) -> None:
         self._fs = fs
         pure = PurePosixPath(path)
-        # Server folders are always addressed absolutely; a relative one would be
-        # resolved against whatever directory the SFTP session happens to sit in.
+        # Server folders are always absolute. A relative path would depend on the current
+        # folder of the SFTP session.
         if not pure.is_absolute():
             pure = PurePosixPath("/") / pure
         self._pure = pure

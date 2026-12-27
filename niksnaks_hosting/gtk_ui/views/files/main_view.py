@@ -47,8 +47,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         self._curseforge_header = None
         self._curseforge_row: Adw.ActionRow | None = None
         self._neoforge_row: Adw.ActionRow | None = None
-        # Empty means the modpack browser follows the server's own loader; a loader tab
-        # pins it to one instead.
+        # Empty means the modpack browser follows the server's loader. A loader tab sets a
+        # fixed one.
         self._curseforge_loader_override = ""
 
         self._worlds_group: Adw.PreferencesGroup | None = None
@@ -180,13 +180,13 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         self._pop_to_root()
         self._server_info = server_info
         self._server_manager = server_manager
-        # Any browser pinned to a loader belonged to the server just left behind.
+        # A fixed loader belonged to the previous server.
         self._curseforge_loader_override = ""
         self._worlds_snapshot = tuple()
         self._disabled_snapshot = tuple()
 
-        # Bedrock uses add-ons (behaviour/resource packs), not Java mods or datapacks,
-        # and Modrinth does not serve Bedrock content.
+        # Bedrock uses add-ons (behaviour and resource packs), not Java mods or datapacks, and
+        # Modrinth has no Bedrock content.
         if self._mods_group:
             self._mods_group.set_visible(not is_bedrock(server_info.edition))
 
@@ -195,11 +195,11 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         self._rebuild_lists()
 
     def _refresh_modpack_row_subtitles(self) -> None:
-        """Say up front what each modpack browser will show.
+        """Say what each modpack browser will show.
 
-        The CurseForge row follows the server, so it only ever lists packs that server
-        can run. The NeoForge row is pinned to NeoForge whatever the server runs, so it
-        names the loader it will offer to switch to rather than the one in use.
+        The CurseForge row follows the server's loader, so it only lists packs that server can
+        run. The NeoForge row always lists NeoForge packs, so it names the loader it will
+        offer to switch to.
         """
         if not self._server_info:
             return
@@ -243,11 +243,11 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
                 self._nav.pop()
 
     def _server_dir(self):
-        """The server's folder, on whichever machine that happens to be.
+        """The server's folder, on whichever machine it is.
 
-        Handed back as ServerInfo built it: a Path here, a RemotePath for a server on
-        another computer. Rebuilding it as a Path raised before this tab had finished
-        loading, which is what made a remote server's files unreachable.
+        Returned as ServerInfo built it, a Path here and a RemotePath for a server on another
+        computer. Rebuilding it as a Path raised an error while the tab loaded, so a remote
+        server's files could not be opened.
         """
         if not self._server_info:
             return None
@@ -259,8 +259,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         return self._server_manager.get_process(self._server_info.id)
 
     def _is_running(self) -> bool:
-        # Every caller is about to touch the server's files, so a server that is still
-        # stopping, and so still writing its world, counts as running.
+        # Every caller is about to change the server's files. A server that is still stopping
+        # is still writing its world, so it counts as running.
         p = self._process()
         return p is not None and p.is_active
 
@@ -274,12 +274,11 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         rows.clear()
 
     def _rebuild_lists(self) -> None:
-        """Redraw the tab from the server's folder, wherever that folder is.
+        """Redraw the tab from the server's folder.
 
-        Everything below reads that folder, so for a server on another computer this is
-        a run of SFTP calls -- and a machine that is asleep answers with an error rather
-        than with a file. Half a Files tab is a poor result; a selection that never
-        finishes because of it is a worse one, so the failure stops here.
+        For a server on another computer this is a series of SFTP calls, which fail when the
+        host is unreachable. The error is handled here, so the tab stays half filled but
+        selecting the server still finishes.
         """
         try:
             self._rebuild_lists_now()
@@ -445,8 +444,7 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             bdir = self._backups_dir()
             count = sum(1 for _ in bdir.glob("*.zip")) if bdir else -1
         except Exception:
-            # The machine this server lives on is not answering. Saying so is better
-            # than the whole tab refusing to open over a count.
+            # The host does not answer. Show that here, so the rest of the tab still opens.
             self._backups_row.set_subtitle(_("Could not be read"))
             return
 
@@ -459,8 +457,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         try:
             return self._worlds_snapshot_now()
         except Exception:
-            # This runs on the once-a-second poll, so an unreachable machine raising
-            # here would stop that timer for the whole window, not just this tab.
+            # This runs on the once-a-second poll. An error here would stop that timer for the
+            # whole window.
             return tuple()
 
     def _worlds_snapshot_now(self) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -468,10 +466,9 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         if not root or not root.is_dir():
             return tuple()
 
-        # This runs on the once-a-second poll while the Files tab is open, purely to spot
-        # a world appearing or disappearing. Every dimension path is built from its world
-        # dir, so relative_to needs no resolve() — and resolve() is what made this walk
-        # cost a syscall per dimension per second.
+        # This runs once a second while the Files tab is open, to notice a world that appears
+        # or disappears. Every dimension path is built from its world folder, so relative_to
+        # needs no resolve(). resolve() cost a syscall per dimension per second.
         snapshot: list[tuple[str, tuple[str, ...]]] = []
         for world in _world_dirs(root):
             dim_keys: list[str] = []
@@ -574,12 +571,11 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
 
     @staticmethod
     def _move_within_server(source, target) -> None:
-        """Move a file or folder inside one server, wherever that server is.
+        """Move a file or folder inside one server, on whichever machine it is.
 
-        Both ends are under the same server folder, so on a host this is one SFTP
-        rename rather than a copy. shutil would be the wrong tool there twice over: it
-        cannot take a RemotePath at all, and turning one into a str would have it move
-        whatever happens to sit at that path on *this* computer.
+        Both ends are in the same server folder, so on a host this is one SFTP rename. shutil
+        cannot take a RemotePath, and passing it as a str would move whatever has that path on
+        *this* computer.
         """
         if is_remote(source):
             source.rename(target)
@@ -619,9 +615,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             return
 
         if not remote:
-            # Journaled so that quitting during the undo window still ends in deletion,
-            # on the way out or at the next launch. Only for this computer's disk: the
-            # journal is a list of local paths, and a path on a host means nothing to it.
+            # Journaled, so the file is still deleted when the app quits during the undo
+            # toast. Only for this computer, because the journal is a list of local paths.
             register_pending_deletion(trashed)
 
         state = {"undone": False}
@@ -650,8 +645,8 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
             if state["undone"]:
                 return False
 
-            # A world can be gigabytes; deleting it on the main thread would hang the
-            # interface, and on a host it is a walk of the folder over SSH besides.
+            # A world can be gigabytes, and on a host every folder is an SSH call. On the main
+            # thread this would freeze the window.
             def erase() -> None:
                 try:
                     self._erase_for_good(info, trashed)
@@ -673,11 +668,11 @@ class FilesView(Gtk.Box, BackupsMixin, ModsMixin, ModrinthMixin, CurseForgeMixin
         GLib.timeout_add_seconds(toast_seconds, finalize_delete)
 
     def _show_install_progress(self, name: str, detail: str = "") -> ProgressDialog:
-        """Put a progress bar on screen for an install and hand it back to the caller.
+        """Show a progress bar for an install and return it.
 
-        Whoever opens one owns finishing it down every path, the failures included: the
-        dialog will not close by itself, so that a half-written mods folder cannot be
-        walked away from mid-download.
+        The caller must call finish() on every path, failures included. The dialog does not
+        close by itself, so the user cannot leave during a download that would leave the mods
+        folder half written.
         """
         dialog = ProgressDialog(
             _("Installing {}").format(name) if name else _("Installing..."),

@@ -1,6 +1,6 @@
-"""The web panel's login, grants and mod routes, driven over real HTTP against a throwaway data folder.
+"""The web panel's login, permissions and mod routes, tested over real HTTP.
 
-Run with:  python -m unittest
+Run with: python -m unittest
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from unittest import mock
 
 from PIL import Image
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ["NIKSNAKS_HOSTING_DATA_DIR"] = _TMP.name
 
@@ -121,8 +121,8 @@ class RouteTests(unittest.TestCase):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/") as r:
             page = r.read()
         self.assertIn(b"<title>Niksnaks-Hosting</title>", page)
-        # The script and stylesheet are asked for by version, so an update cannot leave
-        # a browser on the old ones.
+        # The URL of the script and stylesheet has the version, so an update cannot leave a
+        # browser with the old ones.
         self.assertIn(f'src="/app.js?v={__version__}"'.encode(), page)
         self.assertNotIn(b"__APP_VERSION__", page)
         self.assertEqual(self.call("GET", "/../pyproject.toml")[0], 404)
@@ -230,7 +230,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(self.post_bytes(f"{base}/icon", buffer.getvalue())[0], 200)
         self.assertTrue(self.call("GET", f"{base}/settings")[1]["has_icon"])
 
-        self.login("boss", "adminpass")   # the updater is an admin's
+        self.login("boss", "adminpass")  # only an administrator may update
         offered = [
             BedrockVersionOption("1.21.90.3", "https://example.invalid/a.zip"),
             BedrockVersionOption("1.20.0.1", "https://example.invalid/b.zip", preview=True),
@@ -239,7 +239,7 @@ class RouteTests(unittest.TestCase):
         self.manager.bedrock_versions = lambda info: offered
         try:
             versions = self.call("GET", f"{base}/update/versions")[1]
-            self.assertEqual(versions["mc_versions"], ["1.21.90.3"])   # the older preview is not an update
+            self.assertEqual(versions["mc_versions"], ["1.21.90.3"])  # the older preview is not an update
             self.assertIn("1.21.90.3", versions["labels"])
             self.assertEqual(self.call("GET", f"{base}/update/loader-versions?mc_version=1.21.90.3")[0], 409)
             self.assertEqual(self.call("POST", f"{base}/update", {"mc_version": "9.9.9"})[0], 409)
@@ -258,7 +258,7 @@ class RouteTests(unittest.TestCase):
         with self.opener.open(req, timeout=5) as r:
             self.assertEqual(r.headers["Content-Type"], "image/png")
             served = r.read()
-        self.assertEqual(Image.open(io.BytesIO(served)).size, (128, 128))   # squared off on the way in
+        self.assertEqual(Image.open(io.BytesIO(served)).size, (128, 128))  # made square when it was saved
         self.assertTrue(self.call("GET", f"/api/servers/{self.mine.id}/settings")[1]["has_icon"])
         self.assertEqual(self.post_bytes(f"/api/servers/{self.theirs.id}/icon", buffer.getvalue())[0], 404)
 

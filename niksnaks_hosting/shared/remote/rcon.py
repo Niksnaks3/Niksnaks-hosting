@@ -1,18 +1,15 @@
-"""Minecraft's own remote console, spoken over the SSH connection that is already open.
+"""Minecraft's remote console protocol (RCON), over the SSH connection that is already open.
 
-A Windows host has no mkfifo, so the trick that gives a Linux server a writable stdin
-does not transfer. Minecraft has always had a second way in -- RCON -- and the protocol
-is small enough to speak directly rather than take a dependency for it.
+Windows has no mkfifo, so a server there cannot get a writable stdin the way a Linux one does.
+RCON is a second way to send commands, and the protocol is small enough to write here without
+a dependency.
 
-The usual reason not to enable RCON is that it opens a TCP port with a password on it.
-This app never has to reach it any other way: the socket this class opens is a
-direct-tcpip channel on the far machine, so as far as the server is concerned the
-connection came from 127.0.0.1. That says nothing about who *else* can reach the port,
-though -- RCON is served wherever the server itself is bound, which has to stay open
-for players -- so enabling it does put a password-protected port on the network unless
-something else closes it. WindowsTaskService._restrict_rcon_to_loopback tries to add
-the firewall rule that closes it, and says so in the console when it cannot. This
-module has no part in that and cannot enforce it on its own.
+RCON opens a TCP port with a password. This app reaches it through a direct-tcpip channel on
+the host, so for the server the connection comes from 127.0.0.1. Others may still be able to
+reach the port, because RCON listens on the same address as the server, and that has to stay
+open for players. WindowsTaskService._restrict_rcon_to_loopback tries to add a firewall rule
+that closes the port to the network, and says so in the console when that fails. This module
+does not check it.
 """
 
 from __future__ import annotations
@@ -28,25 +25,25 @@ AUTH_RESPONSE = 2
 EXEC_COMMAND = 2
 RESPONSE_VALUE = 0
 
-# A failed login comes back with this in place of the request id.
+# The request id in the answer to a failed login.
 AUTH_FAILED = -1
 
-# The server answers a command in one packet unless the reply is very long. Anything
-# bigger than this is a malformed length field, not a real console line.
+# The server answers in one packet unless the reply is very long. A larger length than this
+# means the length field is damaged.
 MAX_PACKET = 4 * 1024 * 1024
 
 RCON_TIMEOUT = 20.0
 
 
 class RconError(SshError):
-    """The console could not be reached or would not take the command."""
+    """The console could not be reached or did not accept the command."""
 
 
 class RconClient:
-    """One short-lived RCON session over an SSH channel.
+    """One short RCON session over an SSH channel.
 
-    Deliberately not kept open between commands: a console command is a rare, deliberate
-    act, and a connection held open for hours is one more thing to notice dying.
+    Not kept open between commands. They are rare, and an open connection would have to be
+    watched for errors.
     """
 
     def __init__(self, channel: Any, password: str) -> None:
@@ -77,7 +74,7 @@ class RconClient:
             raise RconError(_("The server's console sent something this app cannot read."))
         payload = self._read_exactly(length)
         request_id, packet_type = struct.unpack("<ii", payload[:8])
-        # Two trailing nulls: one ends the body, one ends the packet.
+        # Two null bytes at the end: one ends the body, one ends the packet.
         body = payload[8:-2].decode("utf-8", errors="replace")
         return request_id, packet_type, body
 
@@ -92,8 +89,8 @@ class RconClient:
         sent = self._send(AUTH, self._password)
         while True:
             request_id, packet_type, _body = self._read_packet()
-            # Minecraft answers with an empty RESPONSE_VALUE first; the verdict is in
-            # the AUTH_RESPONSE that follows it.
+            # Minecraft first sends an empty RESPONSE_VALUE. The result of the login is in the
+            # AUTH_RESPONSE after it.
             if packet_type != AUTH_RESPONSE:
                 continue
             if request_id == AUTH_FAILED:
@@ -106,9 +103,9 @@ class RconClient:
 
     def command(self, line: str) -> str:
         sent = self._send(EXEC_COMMAND, line)
-        # A second, empty command marks the end of the reply: the server answers packets
-        # in order, so its response to this one cannot arrive before the real reply is
-        # complete. Without it a multi-packet answer gets truncated to its first part.
+        # A second, empty command marks the end of the reply. The server answers in order, so
+        # once the answer to this one arrives, the real reply is complete. Without it, a reply
+        # of several packets would be cut off after the first.
         marker = self._send(RESPONSE_VALUE, "")
 
         parts: list[str] = []
@@ -127,7 +124,7 @@ class RconClient:
 
 
 def send_rcon(host: Any, port: int, password: str, line: str, timeout: float = RCON_TIMEOUT) -> str:
-    """Log in, say one thing, and hang up."""
+    """Log in, send one command and disconnect."""
     if not password:
         raise RconError(
             _("This server has no console password set yet. Restart it once and try again.")

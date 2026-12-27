@@ -38,8 +38,8 @@ def show_hosts_dialog(parent: Gtk.Window, hosts: HostsManager, manager=None) -> 
     )
     page.add(group)
 
-    # Sits in the group's header rather than as a row of its own: it acts on the whole
-    # list below it, and a row would read as one more host to add.
+    # In the group's header, because it acts on the whole list. As a row it would look like
+    # another host.
     clear_all = Gtk.Button(label=_("Clear all…"), valign=Gtk.Align.CENTER)
     clear_all.add_css_class("flat")
     clear_all.set_tooltip_text(
@@ -72,11 +72,9 @@ def show_hosts_dialog(parent: Gtk.Window, hosts: HostsManager, manager=None) -> 
 
             unlock = None
             if hosts.needs_password(host.id):
-                # Nothing was written down to reconnect with, so a password may be the
-                # only way back in -- unless the app's own key turns out to be on the
-                # machine already, which is what the probe below finds out. Built now
-                # and shown only if the probe fails, rather than nagging for a password
-                # in front of a host that is working.
+                # No login is saved for this host, so it may need a password, unless the app's
+                # own key is on the machine already. The check below finds that out, and the
+                # button is shown only when it fails.
                 unlock = Gtk.Button(label=_("Password…"), valign=Gtk.Align.CENTER)
                 unlock.set_visible(False)
                 unlock.connect(
@@ -90,8 +88,8 @@ def show_hosts_dialog(parent: Gtk.Window, hosts: HostsManager, manager=None) -> 
             _probe_host(host, status, unlock)
 
             if manager is not None:
-                # The whole point of the far machine having this app installed too: its
-                # servers can be taken on from here rather than recreated.
+                # The host may have its own copy of this app, and its servers can be adopted
+                # from here.
                 adopt = Gtk.Button(label=_("Its servers…"), valign=Gtk.Align.CENTER)
                 adopt.set_tooltip_text(
                     _("Control servers a Niksnaks-Hosting install on this machine already manages")
@@ -142,11 +140,10 @@ def show_hosts_dialog(parent: Gtk.Window, hosts: HostsManager, manager=None) -> 
 
 # --------------------------------------------------------------- this computer
 def _local_address() -> str:
-    """The address another machine on this network would reach this computer at.
+    """The address other machines on this network use to reach this computer.
 
-    Asking a socket which of this computer's addresses it would leave by is the only
-    reliable answer on a machine with several -- a VPN, a docker bridge, two cards.
-    Nothing is actually sent; a UDP connect only picks the route.
+    A computer can have several addresses, from a VPN, a docker bridge or a second network
+    card. Connecting a UDP socket makes the system pick the route, without sending anything.
     """
     sock = None
     try:
@@ -176,8 +173,8 @@ def _local_address() -> str:
 def _ssh_is_listening() -> bool:
     """Whether anything answers on this computer's SSH port.
 
-    Flatpak shares the host's network namespace, so 127.0.0.1 in here is the machine
-    the app runs on rather than the sandbox, and this says something true about it.
+    Flatpak shares the computer's network namespace, so 127.0.0.1 is the computer itself and
+    not the sandbox.
     """
     sock = socket.socket()
     sock.settimeout(1.5)
@@ -194,7 +191,7 @@ def _ssh_is_listening() -> bool:
 
 
 def _copy_row(dialog: Adw.PreferencesDialog, title: str, value: str, copied: str) -> Adw.ActionRow:
-    """One detail to read off or copy, with the copy button doubling as the row action."""
+    """A row with one detail and a copy button. Activating the row copies it too."""
     shown = value or _("Not available")
     row = Adw.ActionRow(title=title, subtitle=shown)
 
@@ -220,10 +217,10 @@ def _copy_row(dialog: Adw.PreferencesDialog, title: str, value: str, copied: str
 
 
 def _this_computer_group(dialog: Adw.PreferencesDialog) -> Adw.PreferencesGroup:
-    """What to hand somebody who wants to run their servers on this machine.
+    """The details someone needs to run their servers on this computer.
 
-    The mirror of the group above: those are machines this app reaches out to, this is
-    what another copy of the app has to type to reach in.
+    The group above lists the machines this app connects to. This one lists what another copy
+    of the app has to fill in to connect to this computer.
     """
     group = Adw.PreferencesGroup(
         title=_("This computer"),
@@ -248,8 +245,7 @@ def _this_computer_group(dialog: Adw.PreferencesDialog) -> Adw.PreferencesGroup:
             if listening:
                 ssh_row.set_subtitle(_("Port {} · accepting connections").format(SSH_PORT))
             else:
-                # Without this nothing else on the page is usable to anyone, so it is
-                # worth saying plainly rather than leaving them to find out by failing.
+                # Without an SSH server nobody can connect, so the page says so.
                 ssh_row.set_subtitle(
                     _(
                         "Nothing is listening on port {}, so nobody can connect to this "
@@ -272,11 +268,10 @@ def _show_adopt(parent, manager, host) -> None:
 
 
 def _probe_host(host, status_label: Gtk.Label, unlock: Gtk.Button | None) -> None:
-    """Say whether this machine can be reached, rather than guessing from the saved file.
+    """Check whether this host can be reached and show the result.
 
-    Only the login is tried, not check_ready(): opening a dialog must not be able to
-    change anything on the far machine, and "can it be reached at all" is the question
-    the row is there to answer. The Test button next to it still asks the fuller one.
+    Only the login is tried, not check_ready(), because opening a dialog must not change
+    anything on the host. The Test button does the full check.
     """
 
     def worker() -> None:
@@ -325,12 +320,11 @@ def _confirm_remove(parent, hosts: HostsManager, host, on_done, manager=None) ->
     dialog.set_heading(_("Remove {}?").format(host.name))
     dialog.set_body(
         _(
-            "This app stops managing the host, and its servers drop off the list here. "
-            "If it has a login key on the machine, it tries to take that back off too, "
-            "though a host that cannot be reached right now will keep its key line until "
-            "it is. Servers already on it are left exactly as they are, still running, "
-            "the machine's own copy of Niksnaks-Hosting still has them, and nothing on "
-            "it is deleted."
+            "This app stops managing the host, and its servers disappear from the list "
+            "here. The app also tries to remove its login key from the machine. If the "
+            "machine cannot be reached now, the key stays on it. The servers keep "
+            "running, nothing on the machine is deleted, and its own copy of "
+            "Niksnaks-Hosting still has them."
         )
     )
     dialog.add_response("cancel", _("Cancel"))
@@ -348,20 +342,19 @@ def _confirm_remove(parent, hosts: HostsManager, host, on_done, manager=None) ->
 
 
 def _remove_host(parent, hosts: HostsManager, host, on_done, manager=None) -> None:
-    """Take the app's key off the machine before forgetting how to reach it."""
+    """Take the app's key off the host before forgetting how to reach it."""
     if manager is not None:
-        # Before the host goes, not after: a server whose machine this app no longer
-        # knows cannot even say where its folder is, which is enough to stop the whole
-        # server list being written to disk. Forgetting it changes nothing on the
-        # machine -- see ServerManager.forget_server.
+        # The servers go before the host does. A server whose host is unknown cannot give its
+        # folder, and then the whole server list fails to save. Forgetting a server changes
+        # nothing on the host. See ServerManager.forget_server.
         for info in manager.servers_on_host(host.id):
             manager.forget_server(info.id)
 
     def worker() -> None:
         from niksnaks_hosting.shared.remote.key_auth import KEY_PATH, revoke_key
 
-        # Only worth a round trip if this app ever put its key there; otherwise an
-        # unreachable host would hold the removal open for the connect timeout.
+        # Only when this app installed its key there. Otherwise an unreachable host delays the
+        # removal for the connect timeout.
         had_key = host.credentials.key_path == str(KEY_PATH)
         revoked = not had_key
         if had_key:
@@ -373,17 +366,15 @@ def _remove_host(parent, hosts: HostsManager, host, on_done, manager=None) -> No
         def finish() -> bool:
             hosts.remove(host.id)
             if had_key and not revoked:
-                # The dialog promised the key would come back off; say so when it did
-                # not, rather than quietly leaving a live credential on a machine this
-                # app no longer manages.
+                # The dialog said the key would be removed, so say it when that failed. The
+                # key still gives access to that machine.
                 _alert(
                     parent,
                     _("Could not remove the login key"),
                     _(
                         "{} could not be reached, so its login key for this app is "
-                        "still on the machine. It is harmless on its own, but if you "
-                        "want it gone, remove it by hand or add the host again later "
-                        "just to take it back off."
+                        "still on the machine. To remove it, delete it by hand, or add "
+                        "the host again later and remove it once more."
                     ).format(host.name),
                 )
             on_done()
@@ -395,12 +386,10 @@ def _remove_host(parent, hosts: HostsManager, host, on_done, manager=None) -> No
 
 
 def _confirm_clear_all(parent, hosts: HostsManager, manager, on_done, button: Gtk.Button) -> None:
-    """Start over with no remote machines, without disturbing any of them.
+    """Forget every host, without changing anything on them.
 
-    Wanted after moving computers, handing the app to somebody else, or simply ending up
-    with a list of machines that are not yours any more. It is emphatically not a delete:
-    every server named here is on somebody's real machine, very likely with people on it,
-    and the only thing that changes is that this install stops keeping track.
+    This is not a delete. The servers keep running on their machines, and only this app stops
+    tracking them. It is for someone who moved to another computer or handed the app over.
     """
     host_list = hosts.ssh_hosts()
     if not host_list:
@@ -428,11 +417,11 @@ def _confirm_clear_all(parent, hosts: HostsManager, manager, on_done, button: Gt
         lines.append(_("The {} servers of theirs in your list disappear from it too.").format(server_count))
     lines.append(
         _(
-            "Nothing on those machines is touched. Servers that are running keep "
+            "Nothing on those machines is changed. Servers that are running keep "
             "running, no files are deleted, and each machine's own copy of "
             "Niksnaks-Hosting still has its servers. Only this computer stops keeping "
-            "track of them. The app's login key is taken back off every machine it can "
-            "still reach, the same as removing one host at a time."
+            "track of them. The app's login key is removed from every machine it can "
+            "still reach."
         )
     )
     lines.append(_("Add a machine again later and its servers come back."))
@@ -453,13 +442,11 @@ def _confirm_clear_all(parent, hosts: HostsManager, manager, on_done, button: Gt
 
 
 def _clear_all_hosts(parent, hosts: HostsManager, manager, on_done, button: Gtk.Button) -> None:
-    """Forget the servers first, then the machines they were on.
+    """Forget the servers first, then the hosts they were on.
 
-    That order matters. Forgetting a server lets its process object go of the console
-    channel and the ownership marker it holds over SSH, which needs the host to still be
-    reachable -- and taking the login key back off wants the same. So everything that
-    talks to a machine happens while it is still a host, and the list is only emptied
-    once none of it is needed again.
+    Forgetting a server closes its console channel and removes its ownership marker over SSH.
+    Removing the login key needs SSH as well. So everything that talks to a host happens
+    before the host list is emptied.
     """
     host_list = hosts.ssh_hosts()
     if manager is not None:
@@ -467,9 +454,8 @@ def _clear_all_hosts(parent, hosts: HostsManager, manager, on_done, button: Gtk.
             for info in manager.servers_on_host(host.id):
                 manager.forget_server(info.id)
 
-    # An unreachable machine holds this open for its whole connect timeout, and there
-    # may be several of them, so the button says what is going on rather than looking
-    # like a click that did nothing.
+    # Each unreachable host takes a whole connect timeout, so the button shows that work is in
+    # progress.
     button.set_sensitive(False)
     button.set_label(_("Clearing…"))
 
@@ -478,7 +464,7 @@ def _clear_all_hosts(parent, hosts: HostsManager, manager, on_done, button: Gtk.
 
         kept_keys: list[str] = []
         for host in host_list:
-            # Only worth a round trip to a machine this app actually put its key on.
+            # Only for a host this app installed its key on.
             if host.credentials.key_path != str(KEY_PATH):
                 continue
             try:
@@ -499,17 +485,15 @@ def _clear_all_hosts(parent, hosts: HostsManager, manager, on_done, button: Gtk.
                 )
             )
             if kept_keys:
-                # The dialog promised the keys would come back off; say plainly where
-                # they did not, rather than leaving live credentials on machines this
-                # app no longer manages without mentioning it.
+                # The dialog said the keys would be removed, so name the hosts where that
+                # failed. A key left behind still gives access.
                 _alert(
                     parent,
                     _("Could not remove every login key"),
                     _(
                         "These machines could not be reached, so this app's login key "
-                        "is still on them: {}. It is harmless on its own, but if you "
-                        "want it gone, remove it by hand or add the machine again "
-                        "later just to take it back off."
+                        "is still on them: {}. To remove it, delete it by hand, or "
+                        "add the machine again later and remove it once more."
                     ).format(", ".join(kept_keys)),
                 )
             return False
@@ -546,14 +530,13 @@ def _show_add_host(parent, hosts: HostsManager, on_done, manager=None) -> None:
             if host is None:
                 _alert(parent, _("Could not use {}").format(label), detail)
             elif detail:
-                # It works, so the host is kept -- but say what will not survive a restart.
+                # It works, so the host is kept. Say what will not work after a restart.
                 _alert(parent, _("Added {}").format(label), detail)
             on_done()
 
             if host is not None and manager is not None:
-                # A machine is usually added because of what is already on it. Asking it
-                # what its own copy of this app is running saves the user finding that
-                # out and typing it in, and says nothing at all if there is nothing there.
+                # The host may already have servers. Ask its copy of this app, and show
+                # nothing when there are none.
                 from niksnaks_hosting.gtk_ui.dialogs.adopt_servers import offer_adopt_if_any
 
                 offer_adopt_if_any(parent, manager, host)

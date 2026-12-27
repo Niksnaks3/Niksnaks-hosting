@@ -18,17 +18,15 @@ LOCAL_HOST_ID = ""
 
 ProgressFn = Callable[[float, str], None]
 
-# How often a host-side download is asked how far it has got. Often enough for a bar
-# that moves, rare enough that a long download is not a stream of round trips.
+# How often the progress of a download on the host is checked. Each check is a round trip.
 DOWNLOAD_POLL_SECONDS = 0.5
 
 
 class Host(ABC):
-    """Where a server lives: this machine, or one reached over SSH.
+    """The machine a server is on: this one, or one reached over SSH.
 
-    Everything the app does to a server folder goes through a Host, so the same
-    manager code drives a local install and a remote one. Paths handed out by path()
-    know which machine they belong to.
+    The app does everything to a server folder through a Host, so the same code works for a
+    local and a remote server. Paths from path() know which machine they are on.
     """
 
     id: str = LOCAL_HOST_ID
@@ -40,7 +38,7 @@ class Host(ABC):
 
     @abstractmethod
     def path(self, value: Any) -> Any:
-        """A path object rooted on this host."""
+        """A path object on this host."""
 
     @abstractmethod
     def run(self, args: list[str], timeout: float = 120.0, cwd: Any = None) -> CommandResult: ...
@@ -55,12 +53,13 @@ class Host(ABC):
         timeout: float = 900.0,
         user_agent: str = "",
     ) -> None:
-        """Put the contents of *url* at *dest* on this host, without routing the bytes
-        through the app when the host can fetch them itself."""
+        """Download *url* to *dest* on this host. When the host can fetch it itself, the data
+        does not pass through this app.
+        """
 
     @abstractmethod
     def check_ready(self) -> tuple[bool, str]:
-        """Whether this host can actually run a server, and what is missing if not."""
+        """Whether this host can run a server, and what is missing if not."""
 
     def which(self, program: str) -> str:
         result = self.run(["sh", "-lc", f"command -v {shlex.quote(program)} || true"], timeout=20)
@@ -71,7 +70,7 @@ class Host(ABC):
 
 
 class LocalHost(Host):
-    """This machine. Every call is the plain local operation it always was."""
+    """This machine. Every call is a plain local operation."""
 
     id = LOCAL_HOST_ID
 
@@ -131,12 +130,12 @@ class LocalHost(Host):
 
 
 class SshHost(Host):
-    """A machine reached over SSH, with its files served over SFTP.
+    """A machine reached over SSH, with its files read and written over SFTP.
 
-    The far machine may be Linux or Windows, and which one is not known when this object
-    is built: hosts are loaded from hosts.json at startup, long before anything connects.
-    So everything that is spelled differently on the two lives behind self.ops, which is
-    chosen on first use and remembered in hosts.json so the next launch already knows.
+    The host can be Linux or Windows, and that is not known when this object is made, because
+    hosts are loaded from hosts.json at startup before anything connects. So everything that
+    differs between the two is in self.ops, which is chosen on first use. The platform is then
+    saved in hosts.json for the next launch.
     """
 
     def __init__(
@@ -157,7 +156,7 @@ class SshHost(Host):
         self.platform = platform
         self.arch = arch
         self._ops: Any = None
-        # Set by HostsManager so a platform learned the hard way is written down once.
+        # Set by HostsManager, so a detected platform is saved.
         self.on_platform_detected: Callable[[SshHost], None] | None = None
 
     @property
@@ -167,10 +166,10 @@ class SshHost(Host):
     # ------------------------------------------------------------------ platform
     @property
     def ops(self) -> Any:
-        """How this host spells things. Detected once, then remembered.
+        """The operations for this host's platform. Detected once, then remembered.
 
-        Detection asks the connection directly and never self.run(), which would route
-        back through here and wait forever on the answer it is trying to produce.
+        Detection uses the connection directly and never self.run(), which would call this
+        property again and wait forever.
         """
         from niksnaks_hosting.shared.remote.host_ops import detect_platform, make_ops
 
@@ -181,15 +180,14 @@ class SshHost(Host):
                 self._ops = make_ops(self.platform)
                 return self._ops
 
-        # Outside the lock: detection talks to the host, and holding the lock across a
-        # round trip would stall every other caller behind it.
+        # Outside the lock, because detection contacts the host and would block every other
+        # caller for that time.
         try:
             platform, arch = detect_platform(self)
         except Exception:
-            # The host was unreachable, not identified as POSIX. Falling back silently
-            # and writing that guess down would strand a Windows host on the wrong ops
-            # forever, since a truthy self.platform short-circuits detection above on
-            # every later call -- including once the host is back and answering.
+            # The host could not be reached, so its platform is unknown. Do not save POSIX as
+            # a guess. A set self.platform skips the detection above on every later call, so a
+            # Windows host would keep the wrong ops for good.
             return make_ops("posix")
 
         with self._lock:
@@ -205,7 +203,7 @@ class SshHost(Host):
         return self._ops
 
     def to_native(self, path: Any) -> str:
-        """A path in the spelling this host's own command lines want."""
+        """A path as this host's own command lines write it."""
         return self.ops.to_native(path)
 
     def which(self, program: str) -> str:
@@ -231,14 +229,13 @@ class SshHost(Host):
 
     @property
     def home(self) -> str:
-        """The login user's home directory, asked for once and remembered.
+        """The login user's home folder, asked for once and remembered.
 
-        Always a POSIX path, even on Windows, where SFTP answers /C:/Users/nik. This
-        string is interpolated into server paths that get written to servers.json, so its
-        spelling must not drift between releases.
+        Always a POSIX path, also on Windows, where SFTP returns /C:/Users/nik. It becomes
+        part of the server paths in servers.json, so its form must not change between
+        releases.
         """
-        # Resolve ops first: asking for it inside the lock would deadlock against
-        # detection, which itself wants nothing from here.
+        # Resolve ops first. Doing it inside the lock would deadlock with detection.
         ops = self.ops
         with self._lock:
             if not self._home:
@@ -249,7 +246,7 @@ class SshHost(Host):
         return self.ops.run(self, args, timeout=timeout, cwd=cwd)
 
     def run_shell(self, script: str, timeout: float = 120.0) -> CommandResult:
-        """Run a POSIX shell script verbatim. Only meaningful on a POSIX host."""
+        """Run a POSIX shell script as it is. Only for a POSIX host."""
         return self.connection.run(script, timeout=timeout)
 
     def fetch_url(
@@ -261,7 +258,7 @@ class SshHost(Host):
         timeout: float = 900.0,
         user_agent: str = "",
     ) -> None:
-        """Have the host download it. A 300MB modpack should never cross the app twice."""
+        """Let the host download the file, so a 300 MB modpack does not go through this app."""
         target = self.path(dest)
         target.parent.mkdir(parents=True, exist_ok=True)
         remote = str(target)
@@ -277,9 +274,8 @@ class SshHost(Host):
                     channel.close()
                     raise SshError(f"Downloading {url} on {self.name} took too long.")
                 if progress and expected_size:
-                    # Only worth an SFTP round trip when there is a total to divide by --
-                    # otherwise it is a stat every half second whose answer can never be
-                    # shown as anything but a bar stuck at zero.
+                    # Only when the total size is known. Otherwise this would be a stat every
+                    # half second for a progress bar that cannot show anything.
                     info = self.fs.stat(partial)
                     done = info.st_size if info else 0
                     progress(min(1.0, done / expected_size), target.name)
@@ -317,10 +313,10 @@ class SshHost(Host):
         )
 
     def check_ready(self) -> tuple[bool, str]:
-        """A host needs a way to download and a way to keep a server running.
+        """Check that the host has a way to download files and to keep a server running.
 
-        What that means depends on the machine, so the list comes from ops -- which is
-        also the point at which the platform gets worked out and written down.
+        What is needed depends on the platform, so the list comes from ops. This is also where
+        the platform is detected and saved.
         """
         try:
             self.connect()

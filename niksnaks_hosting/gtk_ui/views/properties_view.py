@@ -51,7 +51,7 @@ class PropertiesView(Gtk.Box):
         self._bedrock_only_widgets: list[Gtk.Widget] = []
         self._ram_row: Adw.SpinRow | None = None
         self._suppress_changes = False
-        # The port as it stands on disk, so only a change to it is worth warning about.
+        # The port saved on disk, so only a changed port gives a warning.
         self._saved_port = 0
         self._app_toast_overlay = toast_overlay
 
@@ -240,8 +240,7 @@ class PropertiesView(Gtk.Box):
 
         widgets = self._bedrock_widgets
 
-        # These sit in the shared General group, below the version row, and are
-        # shown only while a Bedrock server is selected.
+        # In the shared General group, below the version row. Shown only for a Bedrock server.
         widgets["server-name"] = self._add_entry_row(
             general, _("Server Name"), "server-name", _("a Niksnaks-Hosting server")
         )
@@ -329,7 +328,7 @@ class PropertiesView(Gtk.Box):
         for widget in self._bedrock_only_widgets:
             widget.set_visible(bedrock)
 
-        # Bedrock has no heap to allocate, so the same number becomes an OS-enforced ceiling.
+        # Bedrock has no heap, so the operating system enforces the same number as a limit.
         if self._ram_row:
             self._ram_row.set_title(_("Memory Limit (MB)") if bedrock else _("Allocated RAM (MB)"))
             self._ram_row.set_subtitle(
@@ -494,9 +493,9 @@ class PropertiesView(Gtk.Box):
             if is_bedrock(self._server_info.edition):
                 edition_display = get_edition_display_name(self._server_info.edition)
                 version_text = f"{edition_display} · {self._server_info.mc_version or _('Unknown')}"
-                # Whether the runtime is actually there is a look at the server's folder,
-                # which for one on another computer is a whole connect timeout away when
-                # that computer is off. Shown when it is known, not waited for here.
+                # Checking whether Java is installed reads the server's folder. On a host that
+                # is switched off this takes a whole connect timeout, so the row is updated
+                # when the answer arrives.
                 self._note_missing_bedrock_files(version_text)
             else:
                 loader_display = get_loader_display_name(self._server_info.loader_type)
@@ -524,10 +523,9 @@ class PropertiesView(Gtk.Box):
             return self._server_info is info
 
         def worker():
-            # Whether the Bedrock program is even in the folder is a look at that
-            # folder, which for a server on another computer is an SFTP call and, on a
-            # computer that is switched off, a whole connect timeout. It belongs on this
-            # thread beside the version lookup, not in front of it on the main one.
+            # Checking for the Bedrock program reads the server's folder, which on a host is
+            # an SFTP call and can take a whole connect timeout. So it runs on this thread,
+            # next to the version lookup.
             if bedrock and self._server_manager.bedrock_runtime_missing(info.id):
 
                 def offer_install():
@@ -581,7 +579,7 @@ class PropertiesView(Gtk.Box):
         self._load_config_then_populate(self._config)
 
     def _note_missing_bedrock_files(self, version_text: str) -> None:
-        """Say on the version row if the Bedrock program is not in the server's folder."""
+        """Say on the version row that the Bedrock program is missing from the server's folder."""
         info = self._server_info
         manager = self._server_manager
         if not (info and manager):
@@ -597,11 +595,10 @@ class PropertiesView(Gtk.Box):
         )
 
     def _load_config_then_populate(self, config):
-        """Read server.properties, then fill the page in with what it said.
+        """Read server.properties, then fill in the page.
 
-        Off the main thread for a server on another computer, and never at the cost of
-        the page: a machine that is not answering leaves the fields as they were rather
-        than blanking every one of them.
+        Runs off the main thread for a server on another computer. If the host does not
+        answer, the fields stay as they were.
         """
         if not config:
             return
@@ -697,7 +694,7 @@ class PropertiesView(Gtk.Box):
         return default_port_for_edition(self._server_info.edition if self._server_info else None)
 
     def _warn_on_port_conflict(self) -> None:
-        """A port another server holds means only one of the two will ever start."""
+        """Warn when another server uses this port, because only one of the two can start."""
         if not self._config or not self._server_manager or not self._server_info:
             return
 

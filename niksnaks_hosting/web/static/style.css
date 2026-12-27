@@ -1,6 +1,6 @@
 /* Niksnaks-Hosting web panel.
    Layout after Crafty Controller (fixed top bar, collapsible icon sidebar, card pages);
-   colours are the app's own: its status green/amber, the logo's green accent, the mono brand. */
+   colours are the app's own: green and amber for the status and the logo's green as accent. */
 
 :root {
   --bg: #1a1a1a;
@@ -19,7 +19,7 @@
   --danger: #ff7b63;
   --info: #a086e8;
   --info-fg: #1a1a1a;
-  /* The console stays dark in both schemes, so its colours never follow the scheme. */
+  /* The console is dark in both colour schemes. */
   --console-bg: #121212;
   --console-fg: #d7dae2;
   --console-muted: #9096a6;
@@ -141,8 +141,8 @@ select {
 }
 select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 select:disabled { opacity: .65; }
-/* iOS zooms the page in on a field under 16px when it gets focus, and stays zoomed, even
-   after a reload. "any" so an iPad with a trackpad attached is still covered. */
+/* iOS zooms in when a field under 16px gets focus, and stays zoomed after a reload. "any"
+   includes an iPad with a trackpad. */
 @media (any-pointer: coarse) {
   input, select { font-size: 16px; }
 }
@@ -214,7 +214,7 @@ input[type="file"]::file-selector-button {
 .icon-dot { position: relative; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .icon-dot svg { width: 18px; height: 18px; }
 .icon-dot .dot { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--surface); }
-/* In the icon-only rail each server shows its initials instead of one identical glyph. */
+/* In the collapsed sidebar each server shows its initials, because the icons are all the same. */
 .icon-dot .monogram { display: none; width: 22px; height: 22px; border-radius: 6px; background: var(--surface-3); color: var(--text); font-size: .7rem; font-weight: 700; align-items: center; justify-content: center; }
 .nav-note { padding: .5rem 1.4rem; font-size: .85rem; white-space: normal; }
 .sidebar-foot { margin-top: auto; padding: .9rem 1.4rem; font-size: .75rem; border-top: 1px solid var(--border); white-space: nowrap; }
@@ -225,7 +225,7 @@ input[type="file"]::file-selector-button {
 .page { display: flex; flex-direction: column; gap: 1.25rem; max-width: 1400px; }
 .page-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
 .page-header small { display: block; margin-top: .15rem; }
-/* A server name with no spaces would otherwise widen the page past a phone's screen. */
+/* Break a server name without spaces, or it makes the page wider than a phone's screen. */
 .page-header h1 { overflow-wrap: anywhere; }
 .sync { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--ok); }
 .sync svg { width: 15px; height: 15px; }
@@ -413,10 +413,10 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
   display: inline-flex; align-items: center; justify-content: center;
 }
 .icon-preview .monogram { color: var(--muted); font-weight: 700; font-size: 1.2rem; }
-/* The picture sits on top of the monogram, so a server without one still shows its initials. */
+/* The picture is on top of the initials, so a server without a picture shows those. */
 .icon-preview img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 
-/* The toast stays in the document (so screen readers hear it) and only fades. */
+/* The toast stays in the document and only fades, so screen readers read it out. */
 #toast {
   position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%) translateY(8px); z-index: 50;
   background: var(--surface-3); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: .55rem 1.1rem;
@@ -441,7 +441,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
   #sidebar-toggle { order: -1; }
   #sidebar-toggle .when-expanded, #sidebar-toggle .when-collapsed, body.sidebar-collapsed #sidebar-toggle .when-collapsed { display: none; }
   #sidebar-toggle .when-mobile { display: block; }
-  /* Off-canvas: slid out of view and out of the tab order until opened. */
+  /* Out of view and out of the tab order until it is opened. */
   #sidebar, body.sidebar-collapsed #sidebar { width: var(--sidebar-w); transform: translateX(-100%); visibility: hidden; box-shadow: none; transition: transform .2s ease, visibility 0s .2s; }
   body.sidebar-open #sidebar { transform: none; visibility: visible; box-shadow: var(--shadow); transition: transform .2s ease, visibility 0s; }
   body.sidebar-collapsed .menu-title, body.sidebar-collapsed .sub-menu .name, body.sidebar-collapsed .sub-menu .players { display: inline; }

@@ -43,6 +43,6 @@ def main():
         return 1
 
 if __name__ == "__main__":
-    # Handle SIGINT (Ctrl+C) gracefully
+    # Let Ctrl+C stop the app
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     sys.exit(main())

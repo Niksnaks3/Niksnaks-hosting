@@ -16,11 +16,11 @@ from niksnaks_hosting.shared.utils.constants import (
 FABRIC_LAUNCH_JAR = "fabric-server-launch.jar"
 
 def _as_path(value: Any) -> Any:
-    """Path() for a local folder, and the remote path untouched for one on a host."""
+    """Path() for a local folder. A RemotePath is returned as it is."""
     return value if is_remote(value) else Path(value)
 
-# Where each installer-based loader parks the args file that starts the server. NeoForge
-# has two: 1.20.1 kept the net/neoforged/forge coordinates it inherited from Forge.
+# Where each loader with an installer puts the args file that starts the server. NeoForge has
+# two, because 1.20.1 kept Forge's net/neoforged/forge coordinates.
 LOADER_LIBRARY_PATHS = {
     LOADER_FORGE: [("libraries", "net", "minecraftforge", "forge")],
     LOADER_NEOFORGE: [
@@ -29,7 +29,8 @@ LOADER_LIBRARY_PATHS = {
     ],
 }
 
-# The jar a pre-1.17 installer leaves behind, for loaders old enough not to use an args file.
+# The jar an installer from before 1.17 leaves behind, for loaders too old to use an args
+# file.
 LOADER_JAR_GLOBS = {
     LOADER_FORGE: "forge-*.jar",
     LOADER_NEOFORGE: "neoforge-*.jar",
@@ -38,11 +39,10 @@ LOADER_JAR_GLOBS = {
 def loader_args_file(
     server_dir: Path, loader_type: str, prefer_windows: bool | None = None
 ) -> Path | None:
-    # Which args file to prefer follows the machine the server runs on, not the one
-    # running this app: a Windows desktop managing a Linux host must pick unix_args.txt,
-    # and a Linux desktop managing a Windows host must pick win_args.txt, or the server
-    # is handed classpaths with the wrong separators. Only the caller knows which the
-    # far machine is, so a remote one has to say.
+    # The machine the server runs on decides the args file, not the one this app runs on. A
+    # Linux host needs unix_args.txt and a Windows host win_args.txt, or the classpath has the
+    # wrong separators. Only the caller knows which platform a host has, so it must pass that
+    # in.
     if prefer_windows is None:
         prefer_windows = sys.platform == "win32" and not is_remote(server_dir)
     preferred = "win_args.txt" if prefer_windows else "unix_args.txt"

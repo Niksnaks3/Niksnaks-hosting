@@ -1,9 +1,8 @@
-"""Who may log into the web panel, and which servers each of them may touch.
+"""Who may log in to the web panel, and which servers each user may control.
 
-Users live in web_users.json in the data folder, one scrypt hash each; the admin
-makes them in the GTK app's Settings. Sessions are only in memory: restart the app
-and everyone logs in again, which is a feature for something that hands out console
-access.
+Users are in web_users.json in the data folder, each with a scrypt hash. The administrator
+adds them in the GTK app's Web panel dialog. Sessions are only in memory, so everyone has to
+log in again after the app restarts.
 """
 
 from __future__ import annotations
@@ -27,13 +26,13 @@ USERS_FILE = DATA_DIR / "web_users.json"
 SESSION_LIFETIME_S = 30 * 24 * 3600
 LOGIN_FAILURES_ALLOWED = 10
 LOGIN_LOCKOUT_S = 60
-# Wrong tries are forgotten after this long without another one.
+# Wrong tries are forgotten after this long without a new one.
 LOGIN_MEMORY_S = 15 * 60
-# Wrong tries are remembered per address and name; past this many, the oldest go first,
-# so a stream of made-up names cannot fill the memory.
+# Wrong tries are counted per address and name. Above this number the oldest are removed, so a
+# stream of made-up names cannot fill the memory.
 LOGIN_TRACKED_MAX = 4096
-# scrypt holds about 16 MB while it checks a password, so only a few checks run at once
-# and a flood of logins waits its turn instead of eating the app's memory.
+# scrypt uses about 16 MB per password check. Only a few run at once, so many logins at the
+# same time have to wait and do not fill the memory.
 PASSWORD_CHECKS_AT_ONCE = 4
 PASSWORD_CHECK_WAIT_S = 10.0
 
@@ -45,7 +44,7 @@ def _hash_password(password: str, salt: bytes) -> bytes:
 
 
 def _keep_private(path: Path) -> None:
-    """The hashes are for this account only; older versions saved them readable by all."""
+    """Only this account may read the hashes. Older versions saved the file readable for everyone."""
     if os.name != "posix":
         return
     with contextlib.suppress(OSError):
@@ -54,7 +53,7 @@ def _keep_private(path: Path) -> None:
 
 
 class LoginThrottled(Exception):
-    """No password was checked: too many wrong ones lately, or too many logins at once."""
+    """No password was checked, because of too many wrong ones or too many logins at once."""
 
     def __init__(self, retry_after: float, busy: bool = False):
         super().__init__("too many logins at once" if busy else "too many wrong passwords")
@@ -124,7 +123,7 @@ class UserStore:
             return self._users.get(username)
 
     def set_user(self, username: str, password: str | None, servers: list[str], admin: bool) -> WebUser:
-        """Create the user, or update it; *password* None keeps the one it has."""
+        """Create or update the user. With *password* None it keeps the current one."""
         with self._lock:
             existing = self._users.get(username)
             if password is None and existing is None:
@@ -149,7 +148,8 @@ class UserStore:
     def verify(self, username: str, password: str) -> WebUser | None:
         user = self.get(username)
         if not user:
-            # Same cost as a real check, so a missing name is not faster than a wrong password.
+            # Takes as long as a real check, so the response time does not show whether a name
+            # exists.
             _hash_password(password, b"0" * 16)
             return None
         try:
@@ -165,19 +165,19 @@ class SessionStore:
         self._users = users
         self._lock = threading.Lock()
         self._sessions: dict[str, tuple[str, float]] = {}  # token -> (username, expires)
-        # (address, name) -> (tries since the last success, locked until, last try).
-        # Keyed on the name as well: behind a reverse proxy every browser arrives from
-        # the proxy's address, and someone guessing at one name must not lock out all.
+        # (address, name) -> (tries since the last success, locked until, last try). The name
+        # is part of the key, because behind a reverse proxy every browser has the proxy's
+        # address. Someone who guesses at one name must not lock out all the others.
         self._tries: dict[tuple[str, str], tuple[int, float, float]] = {}
         self._checks = threading.BoundedSemaphore(PASSWORD_CHECKS_AT_ONCE)
 
     def login(self, username: str, password: str, client_ip: str) -> str | None:
         """A session token, or None for a wrong name or password.
 
-        Ten tries at one name from one address earn a minute's wait. A try counts from
-        the moment it starts, so sending many at once gets no further than sending them
-        one after another. Raises LoginThrottled during that wait, and when the panel
-        is already checking as many passwords as it will at once.
+        After ten tries at one name from one address there is a wait of a minute. A try counts
+        from the moment it starts, so sending many at once does not give extra tries. Raises
+        LoginThrottled during that wait, and when the panel is already checking the maximum
+        number of passwords.
         """
         key = (client_ip, username[:64])
         with self._lock:
@@ -222,8 +222,8 @@ class SessionStore:
                 del self._tries[key]
         excess = len(self._tries) - LOGIN_TRACKED_MAX
         if excess > 0:
-            # A lockout that is still running goes last: forgetting it early would hand
-            # out fresh guesses.
+            # A lockout that is still running is removed last. Removing it early would allow
+            # new tries.
             order = sorted(self._tries, key=lambda k: (self._tries[k][1] > now, self._tries[k][2]))
             for key in order[:excess]:
                 del self._tries[key]
@@ -251,7 +251,7 @@ class SessionStore:
             self._sessions.pop(token or "", None)
 
     def logout_user(self, username: str) -> None:
-        """Every session of one user, for when the admin removes or changes them."""
+        """Remove every session of one user, for when the admin removes or changes them."""
         with self._lock:
             for token, (name, _exp) in list(self._sessions.items()):
                 if name == username:

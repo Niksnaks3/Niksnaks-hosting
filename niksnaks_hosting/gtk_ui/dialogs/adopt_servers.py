@@ -1,4 +1,4 @@
-"""Pick up the servers a copy of this app on another machine is already managing."""
+"""Adopt the servers that a copy of this app on another machine already manages."""
 
 from __future__ import annotations
 
@@ -20,12 +20,10 @@ from niksnaks_hosting.shared.remote.remote_adopt import (
 
 
 def offer_adopt_if_any(parent, manager, host) -> None:
-    """Ask the host what it is already running, and only speak up if the answer is yes.
+    """Ask the host which servers it already has, and open the dialog only if there are any.
 
-    The moment worth asking is right after a machine has been added: if a copy of this
-    app over there is already looking after servers, those are almost certainly what the
-    user came to reach, and nobody should have to find a folder path to get at them.
-    Silent when the far machine has no install, so adding a bare host stays one step.
+    This runs right after a host is added, so the user does not have to look up a folder path.
+    It shows nothing when the host has no copy of this app.
     """
 
     def worker() -> None:
@@ -41,7 +39,7 @@ def offer_adopt_if_any(parent, manager, host) -> None:
 
 
 def show_adopt_dialog(parent, manager, host, on_done=None) -> None:
-    """Ask the host what it is running, then let the user choose what to take on."""
+    """Ask the host which servers it has, then let the user choose which to adopt."""
     dialog = Adw.AlertDialog()
     dialog.set_heading(_("Servers on {}").format(host.name))
     dialog.set_body(_("Looking for a Niksnaks-Hosting install on {}…").format(host.name))
@@ -89,9 +87,9 @@ def show_adopt_dialog(parent, manager, host, on_done=None) -> None:
                     "somewhere else, say where and this app will look again."
                 ).format(host.name)
             )
-            # A fresh row every time: this branch can run again after "Look again"
-            # fails a second time, and re-adding one widget to a new PreferencesGroup
-            # each time is reparenting it out from under whatever last held it.
+            # A new row every time. This branch runs again when "Look again" fails a second
+            # time, and a widget that still has a parent cannot be added to a new
+            # PreferencesGroup.
             group = Adw.PreferencesGroup()
             folder_row = Adw.EntryRow(title=_("Folder on {}").format(host.name))
             suggestions = remote_data_dirs(host)
@@ -173,7 +171,7 @@ def show_adopt_dialog(parent, manager, host, on_done=None) -> None:
         if response != "go":
             return
         if state["mode"] == "ask-folder":
-            # The dialog closed on this press; reopen it and look where we were told.
+            # The dialog closed on this press. Reopen it and look in the folder the user gave.
             typed = state["folder_row"].get_text().strip()
             dialog.present(parent)
             look(typed)

@@ -22,21 +22,19 @@ DEFAULT_PLAYIT_CONFIG = {
 }
 
 def playit_config_path(server_dir: Any) -> Path | None:
-    """Where a server's tunnel settings live, or None for a server that can have none.
+    """Where a server's tunnel settings are stored, or None for a server that cannot have any.
 
-    The playit agent is a program this app runs here, forwarding a port on this
-    computer. A server on another machine is not reachable through it, so it has no
-    playit setup on this side -- and saying that plainly is what stops a folder name
-    from the far machine being turned into a path on this one's disk.
+    The playit agent runs on this computer and forwards a port here, so it cannot reach a
+    server on another machine. None also keeps a folder name on the host from being used as a
+    path on this disk.
     """
     if is_remote(server_dir):
         return None
     return Path(server_dir) / ".niksnaks-hosting-playit.json"
 
-# The runtime poll asks for this config every second for every running server, which
-# on Windows means a disk read per server per second for a file that changes only
-# when its dialog saves it. Parsed configs are kept per path and invalidated by
-# mtime, so the steady state costs one stat call.
+# The runtime poll asks for this config every second for every running server, but the file
+# only changes when its dialog saves it. Parsed configs are cached per path until the mtime
+# changes, so most calls cost one stat.
 _cache_lock = threading.Lock()
 _config_cache: dict[str, tuple[int, dict]] = {}
 
@@ -77,7 +75,7 @@ def load_playit_config(server_dir: Any) -> dict:
     with _cache_lock:
         cached = _config_cache.get(key)
         if cached and cached[0] == mtime_ns:
-            # Callers may edit what they get, so the cached copy stays private.
+            # Callers may change what they get, so return a copy.
             return dict(cached[1])
 
     try:
@@ -103,8 +101,9 @@ def save_playit_config(server_dir: Any, config: dict) -> bool:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
-        # Dropped rather than updated: the next load re-reads and re-validates, and
-        # a same-instant rewrite on a coarse-mtime filesystem cannot serve stale data.
+        # Removed from the cache and not updated, so the next load reads and checks the file
+        # again. On a filesystem with a coarse mtime, a second write in the same moment could
+        # otherwise return old data.
         with _cache_lock:
             _config_cache.pop(os.path.normcase(os.fspath(path)), None)
         return True

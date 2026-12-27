@@ -13,7 +13,7 @@ import unittest
 import uuid
 from unittest import mock
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("NIKSNAKS_HOSTING_DATA_DIR", _TMP.name)
 
@@ -25,8 +25,8 @@ from niksnaks_hosting.shared.utils.constants import CONFIG_FILE  # noqa: E402
 
 class ConcurrentSaveTests(unittest.TestCase):
     def setUp(self):
-        # servers.json is shared with the other tests, which expect their own servers in
-        # it and nothing else. Put it back as it was.
+        # The other tests use the same servers.json and expect only their own servers in it.
+        # Put it back as it was.
         try:
             original = CONFIG_FILE.read_bytes()
         except FileNotFoundError:
@@ -67,7 +67,7 @@ class ConcurrentSaveTests(unittest.TestCase):
 
         savers = [threading.Thread(target=save_repeatedly) for _ in range(6)]
         reader = threading.Thread(target=read_while_saving)
-        # _save reports a failed write with print() and carries on, so that is where to look.
+        # _save prints a failed write and continues, so look at the output.
         with mock.patch.object(server_manager, "print", create=True, side_effect=failed_saves.append):
             saving.set()
             reader.start()

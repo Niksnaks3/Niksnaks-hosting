@@ -14,10 +14,8 @@ from niksnaks_hosting.shared.backend.playit_config import load_playit_config
 from niksnaks_hosting.shared.backend.server_manager import ServerManager
 from niksnaks_hosting.shared.utils.constants import APP_ID
 
-# How often every machine holding a server -- this one included -- is asked what it is
-# actually running. Slow on purpose: a server somebody else started is not urgent news,
-# and every round costs an SSH round trip per remote server, or a connect timeout for a
-# host that has gone away.
+# How often every machine is asked which servers it is running, this one included. Each round
+# costs an SSH round trip per remote server, or a connect timeout for an unreachable host.
 STATE_REFRESH_SECONDS = 20
 
 class NiksnaksHostingWindow(Adw.ApplicationWindow):
@@ -30,8 +28,8 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
         self._running_server_ids: set[str] = set(self._server_manager.get_running_server_ids())
         self._playit_starting_server_ids: set[str] = set()
         self._playit_autostart_paused_ids: set[str] = set()
-        # Last status handed to the portal or tray, so the once-a-second poll only pays
-        # for a DBus round trip when the text actually changed.
+        # The last status sent to the portal or tray, so the once-a-second poll only makes a
+        # DBus call when the text changed.
         self._background_status: str = ""
 
         self.set_title(_("Niksnaks-Hosting"))
@@ -106,19 +104,17 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
 
         self._status_poll_id = GLib.timeout_add(1000, self._poll_runtime_state)
 
-        # A server keeps running while this app is closed and can be started from
-        # somewhere else while it is open -- from another computer over SSH, or by
-        # another copy of this app on this one -- so its state is asked for rather than
-        # assumed: once now, so the list is right as soon as it appears, and then on a
-        # slow timer. The work happens on threads; nothing here waits for it.
+        # A server keeps running while this app is closed. It can also be started from another
+        # computer over SSH, or by another copy of this app. So the state is asked for once
+        # now and then on a slow timer. The work runs on threads.
         server_manager.refresh_server_states()
         self._state_poll_id = GLib.timeout_add_seconds(
             STATE_REFRESH_SECONDS, self._poll_server_states
         )
 
         self._quit_requested = False
-        # Set while the servers are being stopped and backed up on the way out, and once
-        # that has finished, so the close that follows it is not intercepted all over again.
+        # Set while the servers are being stopped and backed up at quit, and after that has
+        # finished, so the close that follows is not intercepted again.
         self._shutdown_in_progress = False
         self._shutdown_done = False
         self.connect("close-request", self._on_close_request)
@@ -145,10 +141,10 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
         prefs = self._server_manager.preferences
         if prefs.run_in_background_on_close and not self._quit_requested:
             self.set_visible(False)
-            # The title bar's minimize button leaves GTK set to minimize the window again the
-            # next time it is shown, and hiding does not clear that, so the tray's Show would
-            # bring it back minimized. Cleared here, while hidden: on a shown window
-            # unminimize() also unmaximizes it on Windows.
+            # The title bar's minimize button leaves GTK set to minimize the window the next
+            # time it is shown. Hiding does not clear that, so the tray's Show would bring it
+            # back minimized. It is cleared here while the window is hidden, because on
+            # Windows unminimize() on a shown window also unmaximizes it.
             self.unminimize()
 
             if self._server_manager.is_any_server_running():
@@ -164,14 +160,11 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
 
             return True
 
-        # Quitting for real. A server running on this computer gets stopped, saved and
-        # backed up before the app goes anywhere: closing a window is not a reason to
-        # pull the plug on a world halfway through writing itself out.
+        # The app really quits. Servers on this computer are stopped, saved and backed up
+        # first, so no world is cut off while it is being written.
         #
-        # A server on a host is the opposite case and is deliberately not counted here.
-        # It carries on running over there -- that is what putting it on a host was for
-        # -- so quitting with only those up closes straight away, with no shutdown
-        # screen for servers nothing is about to shut down.
+        # Servers on a host are not counted here, because they keep running there. With only
+        # those up, the app closes at once without a shutdown dialog.
         if self._shutdown_in_progress:
             return True
         if not self._shutdown_done:
@@ -190,20 +183,19 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
     def _begin_shutdown_sequence(self):
         """Stop, save and back up the servers running on this computer, then close.
 
-        Left to itself the quit path reaches stop_all, which allows a server a few seconds
-        and then kills it -- not enough for a modded world -- and takes no backup at all,
-        because the poll that normally takes those goes away with the window.
+        Without this, quitting goes to stop_all, which kills a server after a few seconds.
+        That is too short for a modded world. It also takes no backup, because the poll that
+        does so stops with the window.
 
-        This machine's servers means all of them, including the ones somebody started on
-        it from another computer over SSH: the world is here, the app that started it
-        left it running on purpose when it closed, and this is the last window that can
-        write it out. Servers this app runs on a *host* are the other way round and are
-        left alone -- see ServerManager.shutdown_all_gracefully.
+        This includes servers that someone started here from another computer over SSH. Their
+        world is on this computer, and the app that started them left them running when it
+        closed. Servers this app runs on a *host* are left alone. See
+        ServerManager.shutdown_all_gracefully.
         """
         self._shutdown_in_progress = True
 
-        # The quit may have come from the tray with the window hidden, and a progress
-        # dialog on a hidden window is indistinguishable from an app that will not die.
+        # The quit may come from the tray while the window is hidden. Show the window, or the
+        # user sees an app that does not close.
         self.set_visible(True)
         self.present()
 
@@ -282,17 +274,16 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
 
     def _poll_runtime_state(self):
         self._detail_view.poll_runtime_state()
-        # Cheap, and the only thing that catches an answer that arrived from a host
-        # after the row that wanted it had already been built.
+        # Cheap. It is the only place that notices an answer from a host that arrived after
+        # the row was built.
         self._sidebar.sync_rows()
 
         current_ids = set(self._server_manager.get_running_server_ids())
         previous_ids = self._running_server_ids
         self._running_server_ids = current_ids
 
-        # The shutdown sequence stops the tunnels and takes the backups itself. Letting the
-        # poll react to the same servers going down would run a second backup alongside it,
-        # into the same folder, from another thread.
+        # The shutdown stops the tunnels and takes the backups itself. If this poll reacted
+        # too, a second backup would run into the same folder from another thread.
         if self._shutdown_in_progress:
             return True
 
@@ -313,8 +304,8 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
             self._apply_playit_runtime(sid, "start")
 
         for sid in current_ids:
-            # A server still saving on its way down stays in the list until it is off,
-            # and has no use for a tunnel being started for it in the meantime.
+            # A server that is still saving stays in the list until it is off, and does not
+            # need a tunnel started for it.
             process = self._server_manager.get_existing_process(sid)
             if process is not None and not process.is_running:
                 continue
@@ -350,8 +341,8 @@ class NiksnaksHostingWindow(Adw.ApplicationWindow):
         if server_id in self._playit_autostart_paused_ids:
             return
 
-        # The in-memory answers come first: this runs every second for every running
-        # server, and the config -- cached as it is -- still costs a stat call.
+        # Check the in-memory values first. This runs every second for every running server,
+        # and even the cached config costs a stat call.
         if playit.is_running_for(server_id):
             return
 

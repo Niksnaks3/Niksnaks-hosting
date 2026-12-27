@@ -38,10 +38,9 @@ MOJANG_VERSION_MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manif
 
 FORGE_MIN_MC_VERSION = (1, 12, 0)
 
-# The game version list is asked for every time the create dialog opens, the loader or
-# edition is switched, and a server is selected in Properties — but it only changes when
-# Mojang ships a version. Hold it briefly so those are not all separate round trips,
-# while a session left open for hours still picks a new release up.
+# The game version list is requested whenever the create dialog opens, the loader or edition
+# changes, or a server is selected in Properties. It only changes when Mojang releases a
+# version. A short cache saves those requests, and a long session still sees a new release.
 GAME_VERSIONS_TTL_SECONDS = 600
 
 @dataclass(frozen=True)
@@ -72,7 +71,7 @@ def _forge_build_sort_key(build: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", str(build or "")))
 
 def _maven_versions(url: str, label: str) -> list[str]:
-    """Every version listed in a maven-metadata.xml, in the order the repository gives them."""
+    """Every version in a maven-metadata.xml, in the repository's order."""
     try:
         resp = requests.get(url, timeout=20)
         resp.raise_for_status()
@@ -113,8 +112,8 @@ class DownloadManager:
             self._game_versions_fetched_at = now
         except Exception as e:
             print(f"Failed to fetch game versions: {e}")
-            # Serve the list we already hold rather than nothing: a dropped connection
-            # should not empty a version picker that was populated a minute ago.
+            # Return the cached list when the connection drops, so a filled version picker
+            # does not become empty.
             return self._game_versions
 
         return self._game_versions
@@ -377,9 +376,9 @@ class DownloadManager:
             return self._neoforge_metadata
 
         raw_versions = _maven_versions(NEOFORGE_VERSIONS_URL, "NeoForge")
-        # The 1.20.1 artifact prefixes its versions with the game version. One build was
-        # published without that prefix, and it would read as a Minecraft that never
-        # existed, so only properly named entries are taken.
+        # The 1.20.1 artifact puts the game version in front of its versions. One build was
+        # published without it and would read as a Minecraft version that does not exist, so
+        # only entries with the prefix are used.
         raw_versions += [
             version
             for version in _maven_versions(NEOFORGE_LEGACY_VERSIONS_URL, "NeoForge 1.20.1")
@@ -391,7 +390,7 @@ class DownloadManager:
 
         grouped: dict[str, list[str]] = {}
         for version in raw_versions:
-            # Builds for Minecraft snapshots name no released game version and are skipped.
+            # Builds for Minecraft snapshots name no released version and are skipped.
             mc_version = neoforge_mc_version(version)
             if mc_version:
                 grouped.setdefault(mc_version, []).append(version)
@@ -412,7 +411,7 @@ class DownloadManager:
         return list(self._fetch_neoforge_metadata().get(mc_version, []))
 
     def get_neoforge_recommended_version(self, mc_version: str) -> str | None:
-        """NeoForge runs no promotions file, so the newest stable build is the safe pick."""
+        """NeoForge has no promotions file, so the newest stable build is recommended."""
         versions = self.fetch_neoforge_versions(mc_version)
         if not versions:
             return None
@@ -543,7 +542,8 @@ class DownloadManager:
                 progress_callback(1.0, _("Using cached installer"))
             return str(cached_jar)
 
-        # Later runs reuse the cached jar without downloading, so it only gets that name once complete.
+        # Later runs use the cached jar without downloading, so it only gets that name once it
+        # is complete.
         part = cached_jar.with_name(cached_jar.name + ".part")
         try:
             if progress_callback:
@@ -597,7 +597,7 @@ class DownloadManager:
         server_dir: str,
         progress_callback: Callable[[float, str], None] | None = None,
     ) -> tuple[bool, str]:
-        """Run a Forge or NeoForge installer, which build a server folder the same way."""
+        """Run a Forge or NeoForge installer. Both build a server folder the same way."""
 
         import subprocess
 

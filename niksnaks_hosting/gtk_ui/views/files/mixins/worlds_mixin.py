@@ -24,7 +24,7 @@ class WorldsMixin:
         return bool(self._server_info) and is_bedrock(self._server_info.edition)
 
     def _world_archive_filters(self) -> Gio.ListStore:
-        """File filters for the world archive formats this server understands."""
+        """File filters for the world archive formats this server can import."""
         store = Gio.ListStore.new(Gtk.FileFilter)
 
         if self._is_bedrock_server():
@@ -323,7 +323,7 @@ class WorldsMixin:
         self._confirm_world_import(
             Path(raw_path),
             _("Import world archive?"),
-            _("Niksnaks-Hosting will replace the existing world with the world inside “{}”.").format(
+            _("Niksnaks-Hosting will replace the existing world with the world inside \"{}\".").format(
                 Path(raw_path).name
             ),
         )
@@ -384,7 +384,7 @@ class WorldsMixin:
             self._alert(_("No server selected"), _("Select a server before exporting a world."))
             return
 
-        # Minecraft imports Bedrock worlds as .mcworld; Java has no such format.
+        # Minecraft imports Bedrock worlds as .mcworld. Java has no such format.
         suffix = ".mcworld" if self._is_bedrock_server() else ".zip"
 
         dialog = Gtk.FileDialog()
@@ -420,7 +420,7 @@ class WorldsMixin:
 
         dialog = Adw.AlertDialog()
         dialog.set_heading(_("Delete dimension?"))
-        dialog.set_body(_("Delete dimension “{}”? This cannot be undone.").format(name))
+        dialog.set_body(_("Delete dimension \"{}\"? This cannot be undone.").format(name))
         dialog.add_response("cancel", _("Cancel"))
         dialog.add_response("delete", _("Delete"))
         dialog.set_response_appearance("delete", Adw.ResponseAppearance.DESTRUCTIVE)

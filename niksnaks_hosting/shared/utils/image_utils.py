@@ -12,10 +12,9 @@ try:
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 except Exception:
-    # Not only ImportError: require_version raises ValueError when the typelib is not
-    # installed, and a half-installed PyGObject leaves an importable `gi` with nothing
-    # in it. The picture functions below are plain PIL and are wanted either way --
-    # the web panel writes server pictures through them too.
+    # Not only ImportError. require_version raises ValueError when the typelib is missing, and
+    # a half-installed PyGObject leaves an empty `gi` that can be imported. The picture
+    # functions below only need PIL, and the web panel uses them without GTK.
     gi = None
     GdkPixbuf = None
     Gdk = None
@@ -42,11 +41,10 @@ def convert_to_png(input_path: str, output_path: str, size: int = 128, crop_box:
     return output_path
 
 def png_bytes(source_path: str, size: int = 128) -> bytes:
-    """A square PNG of *source_path* at *size*, as bytes.
+    """*source_path* as a square PNG of *size*, in bytes.
 
-    Bytes rather than a file, because the folder it is destined for may be on another
-    computer: PIL can only write to this machine's disk, but bytes go anywhere a path
-    object can put them.
+    Bytes and not a file, because PIL can only write to this computer's disk and the server's
+    folder may be on another one.
     """
     img = Image.open(source_path).convert("RGBA")
     width, height = img.size
@@ -61,11 +59,10 @@ def png_bytes(source_path: str, size: int = 128) -> bytes:
 
 
 def write_minecraft_server_icon(source_icon_path: str, server_dir, size: int = 64) -> str | None:
-    """Write the picture Minecraft shows in the multiplayer list, wherever the folder is.
+    """Write the picture that Minecraft shows in the multiplayer list.
 
-    server_dir is the folder object -- a Path here, a RemotePath on a host -- and never
-    rebuilt as a Path: a remote folder rewrapped that way names a file on this computer
-    that either is not there or, worse, is somebody else's.
+    server_dir is the folder object, a Path here and a RemotePath on a host. Do not rebuild it
+    as a Path, because a remote folder would then be a path on this computer.
     """
     try:
         server_dir.mkdir(parents=True, exist_ok=True)
@@ -77,7 +74,7 @@ def write_minecraft_server_icon(source_icon_path: str, server_dir, size: int = 6
 
 
 def load_texture(data: bytes):
-    """A paintable from PNG bytes, for a picture that was never on this machine's disk."""
+    """A paintable from PNG bytes, for a picture that is not on this computer's disk."""
     if not data or Gdk is None:
         return None
     try:

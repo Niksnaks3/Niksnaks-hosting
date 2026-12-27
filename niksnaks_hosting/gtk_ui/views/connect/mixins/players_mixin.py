@@ -80,7 +80,7 @@ class PlayersMixin:
         root = self._server_dir()
         if not root:
             return None, None
-        # Bedrock calls it the allow list, and has no ban list of its own.
+        # Bedrock calls it the allow list and has no ban list.
         if self._is_bedrock_server():
             return root / "allowlist.json", None
         return root / "whitelist.json", root / "banned-players.json"
@@ -94,7 +94,7 @@ class PlayersMixin:
         return f"whitelist {action} {name}"
 
     def _whitelist_switch_command(self, enabled: bool) -> str:
-        """The console command that turns the list itself on or off on a running server."""
+        """The console command that turns the list on or off on a running server."""
         keyword = "allowlist" if self._is_bedrock_server() else "whitelist"
         return f"{keyword} {'on' if enabled else 'off'}"
 
@@ -102,8 +102,8 @@ class PlayersMixin:
         if not path or not path.exists():
             return []
         try:
-            # Through the path object rather than the builtin open(): for a server on
-            # another computer this is a RemotePath, which knows how to fetch itself.
+            # Through the path object and not the builtin open(). For a server on another
+            # computer this is a RemotePath, which reads over SFTP.
             raw = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             return []
@@ -146,10 +146,10 @@ class PlayersMixin:
         self._player_rows_by_group[container].append(row)
 
     def _refresh_player_lists(self):
-        """Show who is whitelisted and who is banned, from files on whichever machine.
+        """Show who is whitelisted and who is banned.
 
-        Reading them is the slow half for a server on another computer, so it goes
-        through _read_server_files; the rows are always built back on the main thread.
+        Reading the files is slow for a server on another computer, so it goes through
+        _read_server_files. The rows are always built on the main thread.
         """
         whitelist_path, banned_path = self._player_list_paths()
         if not whitelist_path:
@@ -184,7 +184,7 @@ class PlayersMixin:
         else:
             for entry in whitelist:
                 name = str(entry.get("name", "")).strip()
-                # Bedrock stores an XUID, and only once the player has actually joined.
+                # Bedrock stores an XUID, and only after the player has joined once.
                 subtitle = str(entry.get("uuid") or entry.get("xuid") or "") or (
                     _("Unknown XUID") if self._is_bedrock_server() else _("Unknown UUID")
                 )
@@ -337,7 +337,7 @@ class PlayersMixin:
         bedrock = self._is_bedrock_server()
 
         def worker():
-            # Mojang's profile API only knows Java accounts; Bedrock names stand on their own.
+            # Mojang's profile API only knows Java accounts. Bedrock names are used as typed.
             resolved_name, resolved_uuid = (name, "") if bedrock else self._resolve_profile(name)
 
             def ui_apply():

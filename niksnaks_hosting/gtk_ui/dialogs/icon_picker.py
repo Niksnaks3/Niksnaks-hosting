@@ -11,12 +11,10 @@ from niksnaks_hosting.shared.utils.image_utils import convert_to_png, load_pixbu
 
 
 class IconPickerDialog(Adw.Dialog):
-    """Pick a picture for a server. Says which file to use; never where it goes.
+    """Pick a picture for a server. The receiver of icon-selected decides where it goes.
 
-    The converted picture is written to this app's scratch space and handed on as a
-    path, because the folder it belongs in may be on another computer -- and PIL, which
-    does the converting, can only write to this machine's disk. Whoever receives
-    icon-selected puts it where it goes.
+    The server's folder may be on another computer, and PIL can only write to this one. So the
+    converted picture goes into the app's temporary folder and the signal passes its path.
     """
 
     __gsignals__ = {
@@ -142,7 +140,7 @@ class IconPickerDialog(Adw.Dialog):
             print(f"Failed to load image: {e}")
 
     def _converted(self) -> Path:
-        """The picked picture, cropped square and converted, on this machine's disk."""
+        """The chosen picture, cropped to a square and converted, on this computer's disk."""
         self._scratch.mkdir(parents=True, exist_ok=True)
         output_path = self._scratch / "icon.png"
         convert_to_png(self._source_path, str(output_path), size=128)

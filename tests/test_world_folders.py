@@ -12,7 +12,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-# Every module below reads DATA_DIR at import, so the folder has to be chosen first.
+# Every module below reads DATA_DIR at import, so choose the folder first.
 _TMP = tempfile.TemporaryDirectory()
 os.environ.setdefault("NIKSNAKS_HOSTING_DATA_DIR", _TMP.name)
 
@@ -21,8 +21,8 @@ from niksnaks_hosting.shared.backend.server_manager import ServerInfo, ServerMan
 from niksnaks_hosting.shared.utils.migration import BACKUPS_DIR  # noqa: E402
 from niksnaks_hosting.shared.utils.worlds import is_world_dir, level_folder_name  # noqa: E402
 
-# A modpack server's folders next to its world. kubejs/ and openloader/ both have a
-# data/ folder, the same as a world has.
+# The folders of a modpack server next to its world. kubejs/ and openloader/ both have a data/
+# folder, as a world does.
 MODPACK = {
     "kubejs/data/pack/recipes/r.json": "{}",
     "kubejs/server_scripts/recipes.js": "// the pack's own logic",
@@ -33,7 +33,7 @@ MODPACK = {
 
 
 def make_world(parent: Path, name: str, marker: str) -> Path:
-    """A world folder whose level.dat holds *marker*, to tell one copy from another."""
+    """A world folder whose level.dat contains *marker*, to tell two copies apart."""
     folder = parent / name
     (folder / "region").mkdir(parents=True, exist_ok=True)
     (folder / "level.dat").write_text(marker)
@@ -42,7 +42,7 @@ def make_world(parent: Path, name: str, marker: str) -> Path:
 
 
 def register_server(manager: ServerManager, root: Path) -> ServerInfo:
-    """A server in *root*, known to *manager* only: servers.json is shared with other tests."""
+    """A server in *root* that only *manager* knows, because servers.json is shared."""
     root.mkdir(parents=True, exist_ok=True)
     info = ServerInfo({"id": str(uuid.uuid4()), "name": root.name, "loader_type": "neoforge", "path": str(root)})
     manager._servers[info.id] = info
@@ -89,7 +89,7 @@ class WhatIsAWorldTests(unittest.TestCase):
         make_world(root, "old_copy", "x")
 
         self.assertFalse(is_world_dir(root / "kubejs", "world"))
-        # The folder server.properties names, before the server has saved into it.
+        # The folder that server.properties names, before the server has saved into it.
         self.assertTrue(is_world_dir(root / "world", "world"))
         self.assertTrue(is_world_dir(root / "old_copy", "world"))
 
@@ -121,7 +121,7 @@ class ResetTests(WorldFolderCase):
         self.assertTrue(ok, msg)
         self.assert_modpack_intact()
         self.assertEqual(self.level_dat("world_before_the_update"), "somebody's copy")
-        # The world itself is gone, and an empty folder waits for the server to fill it.
+        # The world is gone, and there is an empty folder for the server to fill.
         self.assertEqual(list((self.root / "world").iterdir()), [])
 
     def test_reset_replaces_the_world_server_properties_names(self):
@@ -192,7 +192,7 @@ class BackupTests(WorldFolderCase):
         self.assertEqual(self.top_folders(self.back_up()), {"survival"})
 
     def test_backup_never_takes_a_modpack_folder_for_the_world(self):
-        # "kubejs" sorts before "survival", and used to be what a backup like this held.
+        # "kubejs" sorts before "survival". A backup like this used to contain kubejs.
         self.set_level_name("survival")
         make_world(self.root, "survival", "live")
 
