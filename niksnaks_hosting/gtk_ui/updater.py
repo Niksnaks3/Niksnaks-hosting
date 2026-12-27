@@ -299,13 +299,35 @@ class AppUpdater:
         info = parameters.unpack()[0]
         status = info.get("status", 0)
 
-        if status in (PROGRESS_DONE, PROGRESS_EMPTY):
-            # Empty: nothing left to download, so the new version is already installed
-            # (by a software centre, say) and only this running copy is old.
-            self._busy = False
-            self._show(_("Update installed"), _("Restart"), self._restart)
+        if status == PROGRESS_DONE:
+            self._flatpak_update_installed()
+        elif status == PROGRESS_EMPTY:
+            self._explain_empty_update()
         elif status == PROGRESS_FAILED:
             self._flatpak_update_failed()
+
+    def _flatpak_update_installed(self) -> None:
+        self._busy = False
+        self._show(_("Update installed"), _("Restart"), self._restart)
+
+    def _explain_empty_update(self) -> None:
+        # Empty means that a software centre already installed the new version, or that
+        # the Flatpak repo is unreachable or does not have it yet.
+        def worker() -> None:
+            try:
+                installed = update_manager.is_newer_flatpak_installed()
+            except Exception:
+                installed = False
+            GLib.idle_add(finish, installed)
+
+        def finish(installed: bool) -> bool:
+            if installed:
+                self._flatpak_update_installed()
+            else:
+                self._failed(_("the new version cannot be downloaded yet, try again later"))
+            return False
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _flatpak_update_failed(self) -> None:
         # The portal refuses some installs, such as a bundle a software centre put in the

@@ -73,6 +73,23 @@ def check_for_flatpak_update() -> str:
     return version if has_bundle and version and is_newer(version) else ""
 
 
+def _app_commit(flatpak_info: str) -> str:
+    match = re.search(r"^app-commit=(\S+)", flatpak_info, re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def is_newer_flatpak_installed() -> bool:
+    """Whether the installed app differs from the copy that is running now."""
+    installed = subprocess.run(
+        ["flatpak-spawn", "--latest-version", "cat", "/.flatpak-info"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    ).stdout
+    return _app_commit(installed) != _app_commit(Path("/.flatpak-info").read_text(encoding="utf-8"))
+
+
 def fetch_latest_release() -> ReleaseInfo | None:
     data = _latest_release_data()
     version = version_from_tag(data.get("tag_name") or "")
