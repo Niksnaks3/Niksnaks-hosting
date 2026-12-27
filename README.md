@@ -308,6 +308,8 @@ One-time setup:
 
 - **GitHub Pages** — after the first release has run, go to *Settings → Pages* and
   publish from the `gh-pages` branch, folder `/ (root)`.
+  Never delete that branch: GitHub then turns Pages off, and installed Flatpaks can no
+  longer update. The release build stops when the repo does not come online.
 - **Signing (required)** — create a GPG key without a passphrase and save its private
   key as the repository secret `FLATPAK_GPG_PRIVATE_KEY`. The release build stops
   without it, because the app's Update button only installs signed Flatpak updates:

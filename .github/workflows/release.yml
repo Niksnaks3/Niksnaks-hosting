@@ -178,6 +178,21 @@ jobs:
           git commit -q -m "Flatpak repo for ${{ needs.version.outputs.tag }}"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
 
+      # Installed apps offer an update as soon as the GitHub Release exists, so the
+      # Flatpak repo has to be online before that.
+      - name: Wait until the Flatpak repo is online
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          url="https://${owner}.github.io/${GITHUB_REPOSITORY#*/}/repo/summary.idx"
+          for _ in $(seq 40); do
+            if curl -fsSL "$url" -o served.idx && cmp -s served.idx site/repo/summary.idx; then
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$url does not serve this release. Check that Settings > Pages publishes from gh-pages, folder / (root), then run this workflow again for the tag."
+          exit 1
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.version.outputs.tag }}
